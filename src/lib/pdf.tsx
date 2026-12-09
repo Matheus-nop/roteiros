@@ -30,7 +30,21 @@ export async function gerarPdf(folha: ReactNode): Promise<Blob> {
       img.complete ? Promise.resolve() : new Promise<void>(ok => { img.onload = () => ok(); img.onerror = () => ok() })))
     await document.fonts?.ready
 
-    const canvas = await html2canvas(palco, { scale: 2, backgroundColor: '#ffffff', useCORS: true, logging: false })
+    // O html2canvas fotografa uma CÓPIA da página, num iframe. No celular a
+    // cópia nem sempre consegue baixar o arquivo de estilo a tempo, e a folha
+    // saía crua — fonte Times, sem moldura, a assinatura em tamanho natural
+    // (APP-000005, 09/12). Então o CSS vai escrito dentro da cópia, e o
+    // `<link>` dela sai: não há nada a baixar.
+    const css = cssDaPagina()
+    const canvas = await html2canvas(palco, {
+      scale: 2, backgroundColor: '#ffffff', useCORS: true, logging: false,
+      onclone: (copia: Document) => {
+        copia.querySelectorAll('link[rel="stylesheet"]').forEach(l => l.remove())
+        const estilo = copia.createElement('style')
+        estilo.textContent = css
+        copia.head.appendChild(estilo)
+      },
+    })
     const pdf = new jsPDF({ orientation: 'p', unit: 'mm', format: 'a4', compress: true })
     const larguraMm = 210
     const alturaPaginaMm = 297
@@ -80,4 +94,18 @@ export function abrirPdf(blob: Blob, nome: string) {
   a.click()
   a.remove()
   setTimeout(() => URL.revokeObjectURL(url), 60_000)
+}
+
+/** O CSS da página, em texto: as regras de todas as folhas de estilo já carregadas. */
+function cssDaPagina(): string {
+  const partes: string[] = []
+  for (const folha of Array.from(document.styleSheets)) {
+    try {
+      partes.push(Array.from(folha.cssRules).map(r => r.cssText).join('\n'))
+    } catch {
+      // Folha de outro domínio (fonte do Google, por exemplo): o navegador não
+      // deixa ler as regras. Fica de fora — a folha do documento é toda nossa.
+    }
+  }
+  return partes.join('\n')
 }
