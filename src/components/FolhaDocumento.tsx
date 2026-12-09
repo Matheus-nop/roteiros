@@ -135,7 +135,7 @@ export function FolhaDocumento({ tipo, numero, revisao, dados, nosso, cliente, e
           {m.manutencao ? (
             <div className="space-y-0.5">
               <div><b>Relato do Cliente:</b> {dados.relato}</div>
-              <div><b>Problema:</b> {dados.problema}</div>
+              <div><b>{m.rotuloProblema ?? 'Problema'}:</b> {dados.problema}</div>
               <div><b>Observações Técnicas:</b> {dados.observacoes}</div>
             </div>
           ) : (
@@ -149,7 +149,9 @@ export function FolhaDocumento({ tipo, numero, revisao, dados, nosso, cliente, e
         {m.manutencao && (
           <div className={`border-b ${B} px-2 py-1.5`}>
             <div>Tipo de Manutenção: {m.manutencao}</div>
-            <div className="tracking-wide">Responsável pela execução da Ordem de Manutenção: {(nosso.nome ?? '').toUpperCase()}</div>
+            <div className="tracking-wide">
+              {tipo === 'ENTRADA_MANUTENCAO' ? 'Recebido na Nova Opção por' : 'Responsável pela execução da Ordem de Manutenção'}: {(nosso.nome ?? '').toUpperCase()}
+            </div>
           </div>
         )}
 

@@ -515,7 +515,7 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial }: { lista: Documen
           <Campo rotulo="Fone"><Input value={dados.fone} onChange={e => set('fone', e.target.value)} inputMode="tel" /></Campo>
           <Campo rotulo={m.rotuloLocal} className="sm:col-span-2"><Input value={dados.local} onChange={e => set('local', e.target.value)} /></Campo>
           <Campo rotulo="Obra"><Input value={dados.obra} onChange={e => set('obra', e.target.value)} /></Campo>
-          {(tipo === 'MANUTENCAO_LOCAL' || tipo === 'RETIRADA_MANUTENCAO' || tipo === 'ENTREGA_LOCACAO') && (
+          {(tipo === 'MANUTENCAO_LOCAL' || tipo === 'RETIRADA_MANUTENCAO' || tipo === 'ENTREGA_LOCACAO' || tipo === 'ENTRADA_MANUTENCAO' || tipo === 'ENTREGA_POS_MANUTENCAO') && (
             <Campo rotulo="Contrato de locação"><Input value={dados.contrato} onChange={e => set('contrato', e.target.value)} placeholder="001468/24" /></Campo>
           )}
           <Campo rotulo="Contato"><Input value={dados.contato} onChange={e => set('contato', e.target.value)} /></Campo>
@@ -544,7 +544,8 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial }: { lista: Documen
         {m.manutencao ? (
           <div className="grid gap-3">
             <Campo rotulo="Relato do cliente"><Input value={dados.relato} onChange={e => set('relato', e.target.value)} placeholder="DEFEITO: NÃO INFORMADO." /></Campo>
-            <Campo rotulo="Problema encontrado"><Input value={dados.problema} onChange={e => set('problema', e.target.value)} placeholder="Equipamento não apresentou defeito" /></Campo>
+            <Campo rotulo={m.rotuloProblema ?? 'Problema encontrado'}><Input value={dados.problema} onChange={e => set('problema', e.target.value)}
+              placeholder={tipo === 'ENTREGA_POS_MANUTENCAO' ? 'Troca do rolamento e revisão geral' : 'Equipamento não apresentou defeito'} /></Campo>
             <Campo rotulo="Observações técnicas"><Textarea rows={3} value={dados.observacoes} onChange={e => set('observacoes', e.target.value)} /></Campo>
           </div>
         ) : (
