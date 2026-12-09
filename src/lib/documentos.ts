@@ -10,6 +10,7 @@ import type { SupabaseDb } from './supabaseDb'
 import type { Demanda, Tipo } from './types'
 
 export type TipoDocumento = 'DEVOLUCAO' | 'MANUTENCAO_LOCAL' | 'RETIRADA_MANUTENCAO' | 'ENTREGA_LOCACAO' | 'TROCA'
+  | 'ENTRADA_MANUTENCAO' | 'ENTREGA_POS_MANUTENCAO'
 
 export interface LinhaEquipamento {
   qtde: string
@@ -58,6 +59,8 @@ export interface ModeloDocumento {
   manutencao: string | null
   nossoRotulo: string
   clienteRotulo: string
+  /** O rótulo do "Problema" no bloco de manutenção (na entrega após manutenção, é o serviço executado). */
+  rotuloProblema?: string
   /** Troca (0027): dois quadros de equipamentos, o que vem e o que vai, e a declaração DEPOIS deles. */
   troca?: boolean
 }
@@ -115,6 +118,30 @@ export const MODELOS: Record<TipoDocumento, ModeloDocumento> = {
     clienteRotulo: 'Assinatura do Cliente',
     troca: true,
   },
+  // 0029: o equipamento que CHEGA à Nova Opção para o conserto…
+  ENTRADA_MANUTENCAO: {
+    rotulo: 'Entrada para manutenção',
+    titulo: 'COMPROVANTE DE ENTRADA PARA MANUTENÇÃO',
+    rotuloReferencia: 'Nº DA OM',
+    declaracao: 'DECLARO(AMOS) para todos os fins e efeitos de direito que o(s) equipamento(s) abaixo deu(deram) entrada para manutenção nas dependências da NOVA OPÇÃO:',
+    rotuloLocal: 'Local de Origem',
+    manutencao: 'Entrada para manutenção na empresa',
+    rotuloProblema: 'Defeito constatado na entrada',
+    nossoRotulo: 'Assinatura do Recebedor',
+    clienteRotulo: 'Assinatura do Cliente',
+  },
+  // …e o que VOLTA consertado ao cliente.
+  ENTREGA_POS_MANUTENCAO: {
+    rotulo: 'Entrega após manutenção',
+    titulo: 'COMPROVANTE DE ENTREGA APÓS MANUTENÇÃO',
+    rotuloReferencia: 'Nº DA OM',
+    declaracao: 'DECLARO(AMOS) para todos os fins e efeitos de direito que recebi(emos), após a manutenção, o(s) equipamento(s) abaixo discriminado(s):',
+    rotuloLocal: 'Local Entrega',
+    manutencao: 'Entrega após manutenção',
+    rotuloProblema: 'Serviço executado',
+    nossoRotulo: 'Assinatura do Técnico',
+    clienteRotulo: 'Assinatura do Cliente',
+  },
 }
 
 export const TIPOS_DOCUMENTO = Object.keys(MODELOS) as TipoDocumento[]
@@ -123,6 +150,7 @@ export const TIPOS_DOCUMENTO = Object.keys(MODELOS) as TipoDocumento[]
 export function tipoDoCard(tipo: Tipo | string | null | undefined): TipoDocumento {
   const t = String(tipo ?? '').toUpperCase()
   if (t === 'TROCA') return 'TROCA'
+  if (t === 'RETORNO AO CLIENTE') return 'ENTREGA_POS_MANUTENCAO'
   if (t.startsWith('MANUTEN')) return 'MANUTENCAO_LOCAL'
   if (t.includes('ORÇAMENTO') || t.includes('ORCAMENTO') || t === 'RETORNO') return 'RETIRADA_MANUTENCAO'
   if (t === 'DEVOLUÇÃO' || t === 'DEVOLUCAO' || t === 'RETIRADA') return 'DEVOLUCAO'
