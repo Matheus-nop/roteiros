@@ -7,8 +7,10 @@ import { cx } from './ui'
 
 const BOTAO = 'toque inline-flex items-center justify-center gap-1.5 rounded-lg px-3.5 text-sm font-semibold shadow-sm ring-1 ring-inset transition disabled:opacity-60'
 
-export function BotoesPdf({ folha, nome, texto, chave }: {
-  folha: ReactNode
+export function BotoesPdf({ folha, gerar: gerarPronto, nome, texto, chave }: {
+  folha?: ReactNode
+  /** O PDF já feito por outro caminho (o contrato, 0032): então a folha não se fotografa. */
+  gerar?: () => Promise<Blob>
   nome: string
   /** O texto que vai junto no compartilhar (WhatsApp). */
   texto?: string
@@ -23,7 +25,7 @@ export function BotoesPdf({ folha, nome, texto, chave }: {
 
   const gerar = async () => {
     setGerando(true); setFalha(null)
-    try { setPdf(await gerarPdf(folha)) }
+    try { setPdf(gerarPronto ? await gerarPronto() : await gerarPdf(folha)) }
     catch (e) { setFalha(e instanceof Error ? e.message : String(e)) }
     finally { setGerando(false) }
   }
