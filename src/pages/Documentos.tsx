@@ -21,6 +21,7 @@ import { FolhaDocumento, FolhaNaTela, type Assinante } from '../components/Folha
 import { Botao, Campo, Carregando, Input, Textarea, Vazio, cx } from '../components/ui'
 import { PAPEL_LABEL } from '../lib/status'
 import {
+  CATEGORIAS_CHAMADO, categoriaDoChamado, rotuloDoChamado, tipoDoChamadoPedido,
   MODELOS, TIPOS_DOCUMENTO, aplicarClienteCrm, assinarNaTela, clientesDoCrm, formatarDocumento, guardarAssinatura,
   lerAssinaturaGuardada, nomeDoArquivo, type AssinaturaGuardada, apagarRascunho, lerRascunho, listarRascunhos,
   numeroDoDocumento, retirarAssinatura, linhaPreenchida, corrigirDocumento, tipoDaDemanda, type LinhaEquipamento, salvarRascunho, type Rascunho, dadosDosCards, dadosVazios, dataHora, emitirDocumento, linhaVazia,
@@ -56,7 +57,8 @@ export function Documentos() {
 
   const salvo = (id: string) => { carregar(); nav(`/documentos?ver=${id}`, { replace: true }) }
   if (novo) return <NovoDocumento lista={lista ?? []} onSalvo={salvo} onRascunho={carregar} />
-  if (novoChamado) return <NovoDocumento lista={lista ?? []} chamado onSalvo={salvo} onRascunho={carregar}
+  if (novoChamado) return <NovoDocumento key={busca.get('tipo') ?? ''} lista={lista ?? []} chamado
+    tipoChamado={tipoDoChamadoPedido(busca.get('tipo'))} onSalvo={salvo} onRascunho={carregar}
     onChamado={() => { carregar(); nav('/documentos?aba=chamados', { replace: true }) }} />
   if (alterar || rascunho || corrigir) return <EditorCarregado alterar={alterar ?? corrigir} correcao={!!corrigir} rascunho={rascunho} lista={lista ?? []} onSalvo={salvo} onRascunho={carregar} />
   if (ver) return <DocumentoAberto id={ver} onMudou={carregar} />
@@ -267,10 +269,12 @@ function Situacao({ d }: { d: DocumentoCampo }) {
 }
 
 // ---------------------------------------------------------------- novo documento
-function NovoDocumento({ lista, onSalvo, onRascunho, inicial, chamado, onChamado }: {
+function NovoDocumento({ lista, onSalvo, onRascunho, inicial, chamado, tipoChamado, onChamado }: {
   lista: DocumentoCampo[]; onSalvo(id: string): void; onRascunho(): void; inicial?: Inicial
   /** Abrir chamado (0031): vai para a Fila sem técnico, com o documento pronto como rascunho. */
   chamado?: boolean; onChamado?(): void
+  /** O tipo que o atalho da aba Chamados já escolheu (`?tipo=`). */
+  tipoChamado?: TipoDocumento | null
 }) {
   const nav = useNavigate()
   const local = useLocation()
@@ -289,7 +293,7 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial, chamado, onChamado
   const [rascunhoId, setRascunhoId] = useState<string | null>(inicial?.rascunhoId ?? null)
   const [salvandoRascunho, setSalvandoRascunho] = useState(false)
 
-  const [tipo, setTipo] = useState<TipoDocumento>(() => inicial?.tipo ?? (cards.length ? tipoDoCard(cards[0].tipo) : 'ENTREGA_LOCACAO'))
+  const [tipo, setTipo] = useState<TipoDocumento>(() => inicial?.tipo ?? tipoChamado ?? (cards.length ? tipoDoCard(cards[0].tipo) : 'ENTREGA_LOCACAO'))
   const [dados, setDados] = useState<DadosDocumento>(() => inicial ? { ...dadosVazios(), ...inicial.dados } : cards.length ? dadosDosCards(cards) : dadosVazios())
   const [nosso, setNosso] = useState({
     nome: tecnico?.nome ?? usuario?.perfil.nome ?? '',
@@ -540,6 +544,39 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial, chamado, onChamado
         </div>
       )}
 
+      {chamado ? (
+        <Bloco titulo="1. Qual chamado">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {CATEGORIAS_CHAMADO.map(c => {
+              const marcada = categoriaDoChamado(tipo) === c.categoria
+              return (
+                <button key={c.categoria} type="button" onClick={() => { if (!marcada) setTipo(c.tipos[0]) }}
+                  className={cx('toque rounded-xl px-3 py-3 text-center text-[15px] font-bold ring-1 transition',
+                    marcada ? 'bg-brand-700 text-white ring-brand-700' : 'bg-white text-slate-700 ring-slate-200 hover:bg-slate-50')}>
+                  {c.rotulo}
+                </button>
+              )
+            })}
+          </div>
+          {categoriaDoChamado(tipo) === 'MANUTENCAO' && (
+            <div className="mt-3">
+              <div className="rotulo mb-1.5">Que manutenção</div>
+              <div className="flex flex-wrap gap-2">
+                {CATEGORIAS_CHAMADO[0].tipos.map(t => (
+                  <button key={t} type="button" onClick={() => setTipo(t)}
+                    className={cx('toque inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-semibold transition',
+                      tipo === t ? 'bg-brand-100 text-brand-900 ring-2 ring-brand-600' : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50')}>
+                    {tipo === t && <CheckCircle2 size={14} />}{MODELOS[t].rotulo}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          <p className="mt-2 text-[12px] text-slate-500">
+            Vai para a Fila como <b>{tipoDaDemanda(tipo) === 'LOCACAO' ? 'LOCAÇÃO' : tipoDaDemanda(tipo)}</b>; o documento é o de <b>{MODELOS[tipo].rotulo.toLowerCase()}</b>.
+          </p>
+        </Bloco>
+      ) : (
       <Bloco titulo="1. Qual documento">
         <div className="grid grid-cols-2 gap-2">
           {TIPOS_DOCUMENTO.map(t => (
@@ -551,6 +588,7 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial, chamado, onChamado
           ))}
         </div>
       </Bloco>
+      )}
 
       {corrigindo && tipo !== corrigindo.tipoOriginal && (
         <p className="mt-2 rounded-lg bg-orange-50 px-3 py-2.5 text-[12.5px] text-orange-900 ring-1 ring-orange-200">
@@ -977,14 +1015,27 @@ function Chamados({ chamados, onAtualizar }: { chamados: Rascunho[]; onAtualizar
     try { await apagarRascunho(r.id); toast('Documento do chamado excluído.'); onAtualizar() } catch (e) { erro(e) }
   }
 
+  const atalhos = (
+    <div className="mt-4 flex flex-wrap items-center gap-2">
+      <span className="text-[12.5px] font-semibold text-slate-500">Abrir chamado de</span>
+      {CATEGORIAS_CHAMADO.map(c => (
+        <Botao key={c.categoria} onClick={() => nav(`/documentos?chamado=novo&tipo=${c.categoria}`)}><Plus size={14} />{c.rotulo}</Botao>
+      ))}
+    </div>
+  )
   if (!chamados.length) {
     return (
-      <div className="mt-4">
-        <Vazio titulo="Nenhum chamado aberto" texto="Use “Novo chamado”: ele vai para a Fila do Roteiros, sem técnico, com o documento já preenchido para quem for programado." />
-      </div>
+      <>
+        {atalhos}
+        <div className="mt-4">
+          <Vazio titulo="Nenhum chamado aberto" texto="Escolha acima: Manutenção, Devolução, Troca ou Contrato. O chamado vai para a Fila do Roteiros, sem técnico, com o documento já preenchido para quem for programado." />
+        </div>
+      </>
     )
   }
   return (
+    <>
+    {atalhos}
     <ul className="mt-4 space-y-2">
       {chamados.map(r => {
         const sit = situacao(r)
@@ -992,7 +1043,7 @@ function Chamados({ chamados, onAtualizar }: { chamados: Rascunho[]; onAtualizar
           <li key={r.id} className="flex flex-wrap items-center gap-2 rounded-xl bg-white px-4 py-3 shadow-sm ring-1 ring-slate-200">
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-slate-600">{MODELOS[r.tipo].rotulo}</span>
+                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-slate-600">{rotuloDoChamado(r.tipo)}</span>
                 <span className={cx('rounded-full px-2 py-0.5 text-[11px] font-bold ring-1', sit.tom)}>{sit.texto}</span>
                 <span className="ml-auto text-[11.5px] text-slate-400">aberto {dataHora(r.criado_em)}</span>
               </div>
@@ -1008,5 +1059,6 @@ function Chamados({ chamados, onAtualizar }: { chamados: Rascunho[]; onAtualizar
         )
       })}
     </ul>
+    </>
   )
 }

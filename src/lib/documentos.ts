@@ -695,3 +695,46 @@ export function tipoDaDemanda(t: TipoDocumento): Tipo {
     case 'ENTREGA_LOCACAO': return 'LOCACAO'
   }
 }
+
+// ---------------------------------------------------------------- as categorias do chamado
+/**
+ * O chamado se abre por uma de quatro categorias — a palavra que o escritório
+ * usa —, e cada uma é um ou mais tipos de documento. Manutenção é a única que
+ * pede mais uma escolha: no local, retirada ou entrega depois do conserto.
+ * A "entrada para manutenção" não entra: é o cliente que traz, não vai rota.
+ */
+export type CategoriaChamado = 'MANUTENCAO' | 'DEVOLUCAO' | 'TROCA' | 'CONTRATO'
+
+export const CATEGORIAS_CHAMADO: { categoria: CategoriaChamado; rotulo: string; tipos: TipoDocumento[] }[] = [
+  { categoria: 'MANUTENCAO', rotulo: 'Manutenção', tipos: ['MANUTENCAO_LOCAL', 'RETIRADA_MANUTENCAO', 'ENTREGA_POS_MANUTENCAO'] },
+  { categoria: 'DEVOLUCAO', rotulo: 'Devolução', tipos: ['DEVOLUCAO'] },
+  { categoria: 'TROCA', rotulo: 'Troca', tipos: ['TROCA'] },
+  { categoria: 'CONTRATO', rotulo: 'Contrato', tipos: ['ENTREGA_LOCACAO'] },
+]
+
+/** A categoria do chamado pelo tipo do documento (a entrada para manutenção cai em Manutenção). */
+export function categoriaDoChamado(t: TipoDocumento): CategoriaChamado {
+  if (t === 'ENTRADA_MANUTENCAO') return 'MANUTENCAO'
+  return CATEGORIAS_CHAMADO.find(c => c.tipos.includes(t))?.categoria ?? 'CONTRATO'
+}
+
+/** "Manutenção · no local", "Contrato · entrega de locação", "Devolução". */
+export function rotuloDoChamado(t: TipoDocumento): string {
+  const c = CATEGORIAS_CHAMADO.find(x => x.categoria === categoriaDoChamado(t))!
+  if (c.categoria === 'MANUTENCAO') {
+    const sub: Partial<Record<TipoDocumento, string>> = {
+      MANUTENCAO_LOCAL: 'no local', RETIRADA_MANUTENCAO: 'retirada', ENTREGA_POS_MANUTENCAO: 'entrega após manutenção', ENTRADA_MANUTENCAO: 'entrada',
+    }
+    return `${c.rotulo} · ${sub[t]}`
+  }
+  if (c.categoria === 'CONTRATO') return 'Contrato · entrega de locação'
+  return c.rotulo
+}
+
+/** O tipo que o endereço pede (`?tipo=`), ou nulo se não for um tipo de chamado. */
+export function tipoDoChamadoPedido(v: string | null): TipoDocumento | null {
+  if (!v) return null
+  const porCategoria = CATEGORIAS_CHAMADO.find(c => c.categoria === v.toUpperCase())
+  if (porCategoria) return porCategoria.tipos[0]
+  return CATEGORIAS_CHAMADO.some(c => c.tipos.includes(v as TipoDocumento)) ? v as TipoDocumento : null
+}
