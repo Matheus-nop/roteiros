@@ -88,6 +88,10 @@ export function AssinarPorLink({ token }: { token: string }) {
                   )}
                 </div>
               </div>
+            ) : doc.excluido ? (
+              <div className="mt-4 rounded-xl bg-amber-50 p-4 text-center text-[13px] text-amber-900 ring-1 ring-amber-200">
+                Este documento foi excluído pela Nova Opção e não vale mais. Se precisar, peça um documento novo.
+              </div>
             ) : doc.substituido ? (
               <div className="mt-4 rounded-xl bg-amber-50 p-4 text-center text-[13px] text-amber-900 ring-1 ring-amber-200">
                 Este documento foi alterado pela Nova Opção e não vale mais. Peça o link da versão nova.

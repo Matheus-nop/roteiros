@@ -24,7 +24,7 @@ import type { Ancoras } from '../lib/contrato-pdf'
 import { Botao, Campo, Carregando, Input, Textarea, Vazio, cx } from '../components/ui'
 import { PAPEL_LABEL } from '../lib/status'
 import {
-  CATEGORIAS_CHAMADO, TIPOS_EM_BRANCO, guardarPdf, lerPdf, type PdfGuardado, categoriaDoChamado, rotuloDoChamado, tipoDoChamadoPedido,
+  CATEGORIAS_CHAMADO, TIPOS_EM_BRANCO, excluirDocumento, PERIODOS, moeda, totalDaLocacao, type PeriodoLocacao, guardarPdf, lerPdf, type PdfGuardado, categoriaDoChamado, rotuloDoChamado, tipoDoChamadoPedido,
   MODELOS, TIPOS_DOCUMENTO, aplicarClienteCrm, assinarNaTela, clientesDoCrm, formatarDocumento, guardarAssinatura,
   lerAssinaturaGuardada, nomeDoArquivo, type AssinaturaGuardada, apagarRascunho, lerRascunho, listarRascunhos,
   numeroDoDocumento, retirarAssinatura, linhaPreenchida, corrigirDocumento, tipoDaDemanda, type LinhaEquipamento, salvarRascunho, type Rascunho, dadosDosCards, dadosVazios, dataHora, emitirDocumento, linhaVazia,
@@ -34,7 +34,7 @@ import {
 import type { Demanda, NovaDemanda } from '../lib/types'
 import { fmtData, hojeISO, normalizar } from '../lib/format'
 
-type Situacao = 'todos' | 'aguardando' | 'assinados' | 'a_lancar' | 'substituidos'
+type Situacao = 'todos' | 'aguardando' | 'assinados' | 'a_lancar' | 'substituidos' | 'excluidos'
 
 export function Documentos() {
   const [busca] = useSearchParams()
@@ -141,21 +141,24 @@ function Lista({ lista, rascunhos: todosRascunhos, falha, onAtualizar }: { lista
 
   const conta = useMemo(() => {
     // O substituído por uma revisão (0026) sai das contas: vale a revisão.
-    const l = (lista ?? []).filter(d => !d.substituido_por_id)
+    // O excluído (0033) também: foi aberto por engano.
+    const l = (lista ?? []).filter(d => !d.substituido_por_id && !d.excluido_em)
     return {
       todos: l.length,
       aguardando: l.filter(d => !d.cliente_assinou_em).length,
       assinados: l.filter(d => d.cliente_assinou_em).length,
       a_lancar: l.filter(d => d.cliente_assinou_em && !d.lancado_no_sisloc).length,
-      substituidos: (lista ?? []).filter(d => d.substituido_por_id).length,
+      substituidos: (lista ?? []).filter(d => d.substituido_por_id && !d.excluido_em).length,
+      excluidos: (lista ?? []).filter(d => d.excluido_em).length,
     }
   }, [lista])
 
   const filtrados = useMemo(() => {
     const t = termo.trim().toUpperCase()
     return (lista ?? []).filter(d =>
-      (situacao === 'substituidos' ? !!d.substituido_por_id : !d.substituido_por_id)
-      && (situacao === 'todos' || situacao === 'substituidos'
+      (situacao === 'excluidos' ? !!d.excluido_em : !d.excluido_em)
+      && (situacao === 'excluidos' || (situacao === 'substituidos' ? !!d.substituido_por_id : !d.substituido_por_id))
+      && (situacao === 'todos' || situacao === 'substituidos' || situacao === 'excluidos'
         || (situacao === 'aguardando' && !d.cliente_assinou_em)
         || (situacao === 'assinados' && d.cliente_assinou_em)
         || (situacao === 'a_lancar' && d.cliente_assinou_em && !d.lancado_no_sisloc))
@@ -165,6 +168,7 @@ function Lista({ lista, rascunhos: todosRascunhos, falha, onAtualizar }: { lista
 
   const chips: [Situacao, string][] = [['todos', 'Todos'], ['aguardando', 'Esperando o cliente'], ['assinados', 'Assinados'], ['a_lancar', 'A lançar no Sisloc']]
   if (conta.substituidos) chips.push(['substituidos', 'Substituídos (alterados)'])
+  if (conta.excluidos) chips.push(['excluidos', 'Excluídos'])
 
   const excluirRascunho = async (r: Rascunho) => {
     if (!window.confirm(`Excluir o rascunho de ${r.dados.cliente || 'cliente sem nome'}? Rascunho não tem assinatura, e some de vez.`)) return
@@ -270,6 +274,7 @@ function Lista({ lista, rascunhos: todosRascunhos, falha, onAtualizar }: { lista
 }
 
 function Situacao({ d }: { d: DocumentoCampo }) {
+  if (d.excluido_em) return <span className="rounded-full bg-red-50 px-2 py-0.5 text-[11px] font-bold text-red-700 ring-1 ring-red-200">Excluído</span>
   if (d.substituido_por_id) return <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-500 ring-1 ring-slate-200">Substituído (alterado)</span>
   if (!d.cliente_assinou_em) return <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-800 ring-1 ring-amber-200">Esperando o cliente</span>
   if (d.lancado_no_sisloc) return <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600 ring-1 ring-slate-200">Lançado no Sisloc</span>
@@ -456,6 +461,7 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial, chamado, tipoChama
         m.troca && (dados.retirados ?? []).some(linhaPreenchida)
           ? `Recolher: ${(dados.retirados ?? []).filter(linhaPreenchida).map(e => [e.descricao, e.patrimonio].filter(Boolean).join(' ')).join(', ')}` : '',
         dados.contato ? `Contato: ${dados.contato}${dados.fone_contato ? ' ' + dados.fone_contato : ''}` : '',
+        m.valores && totalDaLocacao(dados.equipamentos) != null ? `Valor: ${moeda(totalDaLocacao(dados.equipamentos)!)} ${PERIODOS[dados.periodo ?? 'MES']}` : '',
         dados.observacoes,
         `Chamado aberto em Documentos (${MODELOS[tipo].rotulo})`,
       ].filter(Boolean).join(' · ')
@@ -781,6 +787,22 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial, chamado, tipoChama
               <ListaEquipamentos linhas={dados.equipamentos} onChange={l => set('equipamentos', l)} />
             </div>
           </div>
+        ) : m.valores ? (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-end gap-3">
+              <Campo rotulo="O valor é">
+                <select value={dados.periodo ?? 'MES'} onChange={e => set('periodo', e.target.value as PeriodoLocacao)} className="campo">
+                  {(Object.keys(PERIODOS) as PeriodoLocacao[]).map(p => <option key={p} value={p}>{PERIODOS[p]}</option>)}
+                </select>
+              </Campo>
+              <p className="pb-2 text-[12.5px] text-slate-600">
+                {totalDaLocacao(dados.equipamentos) != null
+                  ? <>Total da locação: <b className="text-slate-900">{moeda(totalDaLocacao(dados.equipamentos)!)}</b> {PERIODOS[dados.periodo ?? 'MES']}</>
+                  : 'Ponha o valor de uma unidade em cada equipamento: o papel mostra o total da linha e o da locação.'}
+              </p>
+            </div>
+            <ListaEquipamentos comValor linhas={dados.equipamentos} onChange={l => set('equipamentos', l)} />
+          </div>
         ) : (
           <ListaEquipamentos linhas={dados.equipamentos} onChange={l => set('equipamentos', l)} />
         )}
@@ -944,6 +966,9 @@ function DocumentoAberto({ id, onMudou }: { id: string; onMudou(): void }) {
   const [motivo, setMotivo] = useState('')
   // 0032: o PDF do contrato, lido uma vez.
   const [pdf, setPdf] = useState<PdfGuardado | null>(null)
+  // 0033: excluir (ou desfazer) — o motivo aberto.
+  const [excluindo, setExcluindo] = useState(false)
+  const [motivoExclusao, setMotivoExclusao] = useState('')
 
   const carregar = useCallback(async () => {
     try { setDoc(await lerDocumento(id)) } catch (e) { erro(e); setDoc(null) }
@@ -975,8 +1000,19 @@ function DocumentoAberto({ id, onMudou }: { id: string; onMudou(): void }) {
       nosso={{ nome: doc.nosso_nome, cargo: doc.nosso_cargo, documento: doc.nosso_documento, assinatura: doc.nossa_assinatura, em: doc.nosso_assinou_em }}
       cliente={{ nome: doc.cliente_nome, cargo: doc.cliente_cargo, documento: doc.cliente_documento, assinatura: doc.cliente_assinatura, em: doc.cliente_assinou_em }} />
   )
-  // Substituído por uma revisão (0026): só se lê, imprime e gera o PDF.
-  const vivo = !doc.substituido_por_id
+  // Substituído por uma revisão (0026) ou excluído (0033): só se lê, imprime e gera o PDF.
+  const excluido = !!doc.excluido_em
+  const vivo = !doc.substituido_por_id && !excluido
+  // Excluir: o escritório, qualquer um; o técnico, o que o cliente ainda não assinou (o banco confere).
+  const podeExcluir = !doc.substituido_por_id && (escritorio || !doc.cliente_assinou_em)
+  const excluir = async () => {
+    if (motivoExclusao.trim().length < 3) return
+    try {
+      await excluirDocumento(doc.id, motivoExclusao, usuario?.perfil.nome ?? '', !excluido)
+      toast(excluido ? 'Exclusão desfeita: o documento voltou.' : 'Documento excluído. Fica guardado, com o motivo, em Excluídos.')
+      setExcluindo(false); setMotivoExclusao(''); carregar(); onMudou()
+    } catch (e) { erro(e) }
+  }
   const ehContrato = doc.tipo === 'CONTRATO'
   const pedidoDoContrato = ehContrato && pdf ? {
     base64: pdf.pdf, sha256: pdf.sha256, numeroApp: numeroDoDocumento(doc), emitidoEm: doc.criado_em,
@@ -1044,9 +1080,43 @@ function DocumentoAberto({ id, onMudou }: { id: string; onMudou(): void }) {
           ? <Botao onClick={() => lancar(false)}><Undo2 size={14} />Desfazer “lançado no Sisloc”</Botao>
           : <Botao variante="sucesso" onClick={() => lancar(true)}><CheckCircle2 size={14} />Marcar lançado no Sisloc</Botao>)}
         <Botao onClick={() => nav('/documentos?novo=1', { state: { cards: [] } })}><Plus size={14} />Outro documento</Botao>
+        {podeExcluir && !excluido && (
+          <Botao variante="perigo" onClick={() => setExcluindo(x => !x)}><Trash2 size={14} />Excluir documento</Botao>
+        )}
       </div>
 
-      {!vivo && (
+      {excluido && (
+        <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg bg-red-50 px-3 py-2.5 text-[12.5px] text-red-900 ring-1 ring-red-200">
+          <span className="flex-1">
+            <b>Documento excluído</b> em {dataHora(doc.excluido_em!)}{doc.excluido_por ? ` por ${doc.excluido_por}` : ''}: {doc.excluido_motivo}.
+            Fica guardado, mas não vale e não aceita assinatura — nem pelo link.
+          </span>
+          {podeExcluir && <Botao onClick={() => setExcluindo(x => !x)}><Undo2 size={14} />Desfazer a exclusão</Botao>}
+        </div>
+      )}
+      {excluindo && (
+        <section className="mt-3 rounded-xl bg-white p-3.5 shadow-sm ring-1 ring-red-200">
+          <h2 className="text-[12px] font-bold uppercase tracking-wider text-red-700">{excluido ? 'Desfazer a exclusão' : 'Excluir o documento'}</h2>
+          <p className="mt-1 text-[12.5px] text-slate-600">
+            {excluido
+              ? 'O documento volta para a lista e o link volta a valer (se ainda não venceu).'
+              : <>Para documento <b>aberto por engano</b> — cliente errado, em duplicidade, tipo errado. Ele não se apaga: some das listas
+                e do link e fica em <b>Excluídos</b>, com o motivo, o seu nome e a hora. Se o documento está certo e só um dado mudou, use <b>Alterar</b>.</>}
+          </p>
+          <Campo rotulo="Motivo *" className="mt-2">
+            <Input value={motivoExclusao} onChange={e => setMotivoExclusao(e.target.value)} maxLength={300}
+              placeholder={excluido ? 'Era o documento certo' : 'Aberto no cliente errado; duplicado do APP-000123…'} />
+          </Campo>
+          <div className="mt-2 flex justify-end gap-2">
+            <Botao onClick={() => { setExcluindo(false); setMotivoExclusao('') }}>Cancelar</Botao>
+            <Botao variante={excluido ? 'primario' : 'perigo'} disabled={motivoExclusao.trim().length < 3} onClick={excluir}>
+              {excluido ? <><Undo2 size={14} />Desfazer a exclusão</> : <><Trash2 size={14} />Excluir o documento</>}
+            </Botao>
+          </div>
+        </section>
+      )}
+
+      {!vivo && !excluido && (
         <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg bg-slate-100 px-3 py-2.5 text-[12.5px] text-slate-700 ring-1 ring-slate-200">
           <span className="flex-1">Este documento foi <b>alterado</b>: vale a revisão nova. Ele fica guardado como estava, mas não aceita mais assinatura.</span>
           <Botao variante="primario" onClick={() => nav(`/documentos?ver=${doc.substituido_por_id}`)}>Abrir a revisão que vale</Botao>
@@ -1122,17 +1192,21 @@ function AssinarNaTela({ onCancelar, onAssinar }: { onCancelar(): void; onAssina
 }
 
 /** As linhas de equipamento do formulário: quantidade, unidade, código, equipamento e patrimônio. */
-function ListaEquipamentos({ linhas, onChange }: { linhas: LinhaEquipamento[]; onChange(l: LinhaEquipamento[]): void }) {
+function ListaEquipamentos({ linhas, onChange, comValor }: { linhas: LinhaEquipamento[]; onChange(l: LinhaEquipamento[]): void; comValor?: boolean }) {
   const mudar = (i: number, k: keyof LinhaEquipamento, v: string) => onChange(linhas.map((e, j) => (j === i ? { ...e, [k]: v } : e)))
   return (
     <div className="space-y-2">
       {linhas.map((e, i) => (
-        <div key={i} className="grid grid-cols-[4rem_4rem_1fr_auto] gap-2 rounded-lg bg-slate-50 p-2 ring-1 ring-slate-200 sm:grid-cols-[4rem_4rem_6rem_1fr_9rem_auto]">
+        <div key={i} className={cx('grid grid-cols-[4rem_4rem_1fr_auto] gap-2 rounded-lg bg-slate-50 p-2 ring-1 ring-slate-200',
+          comValor ? 'sm:grid-cols-[4rem_4rem_6rem_1fr_9rem_7rem_auto]' : 'sm:grid-cols-[4rem_4rem_6rem_1fr_9rem_auto]')}>
           <Input value={e.qtde} onChange={x => mudar(i, 'qtde', x.target.value)} inputMode="decimal" aria-label="Quantidade" />
           <Input value={e.un} onChange={x => mudar(i, 'un', x.target.value)} aria-label="Unidade" />
           <Input value={e.codigo} onChange={x => mudar(i, 'codigo', x.target.value)} placeholder="Código" className="hidden sm:block" />
           <Input value={e.descricao} onChange={x => mudar(i, 'descricao', x.target.value)} placeholder="Equipamento" />
-          <Input value={e.patrimonio} onChange={x => mudar(i, 'patrimonio', x.target.value.toUpperCase())} placeholder="Patrimônio" className="col-span-3 sm:col-span-1" />
+          <Input value={e.patrimonio} onChange={x => mudar(i, 'patrimonio', x.target.value.toUpperCase())} placeholder="Patrimônio" className={cx(comValor ? 'col-span-2' : 'col-span-3', 'sm:col-span-1')} />
+          {comValor && (
+            <Input value={e.valor ?? ''} onChange={x => mudar(i, 'valor', x.target.value)} placeholder="R$ unit." inputMode="decimal" aria-label="Valor da unidade" />
+          )}
           <button type="button" onClick={() => onChange(linhas.filter((_, j) => j !== i))}
             className="flex items-center justify-center rounded-lg px-2 text-slate-400 hover:bg-red-50 hover:text-red-600" title="Tirar"><Trash2 size={15} /></button>
         </div>
