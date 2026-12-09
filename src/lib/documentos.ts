@@ -227,6 +227,10 @@ export interface DocumentoCampo {
   revisao?: number | null
   substituido_por_id?: string | null
   assinaturas_retiradas?: number | null
+  // ── 0028: a correção administrativa (sem colher assinatura de novo).
+  correcao_motivo?: string | null
+  correcao_por?: string | null
+  correcao_em?: string | null
 }
 
 export interface AssinaturaPessoa {
@@ -241,6 +245,7 @@ const supa = () => (db.modo === 'supabase' ? (db as unknown as SupabaseDb).clien
 
 /** A lista, SEM as imagens das assinaturas — trezentos documentos não podem pesar 20 MB. */
 const COLUNAS_0026 = ', substitui_id, origem_id, numero_base, revisao, substituido_por_id, assinaturas_retiradas'
+const COLUNAS_0028 = ', correcao_motivo, correcao_por, correcao_em'
 const COLUNAS_LISTA =
   'id, numero, tipo, demanda_id, tecnico_id, dados, nosso_nome, nosso_cargo, nosso_assinou_em, link_token, criado_por, criado_em, ' +
   'cliente_nome, cliente_cargo, cliente_assinou_em, cliente_via, lancado_no_sisloc, lancado_em, lancado_observacao'
@@ -256,9 +261,14 @@ function erroDoBanco(e: { message?: string; code?: string } | null): never {
 export async function listarDocumentos(): Promise<DocumentoCampo[]> {
   const c = supa()
   if (!c) return (await db.select<DocumentoCampo>('v_documentos_campo')).sort((a, b) => b.criado_em.localeCompare(a.criado_em))
-  let { data, error } = await c.from('v_documentos_campo').select(COLUNAS_LISTA + COLUNAS_0026).order('criado_em', { ascending: false }).limit(500)
-  // Sem a 0026, a view não tem as colunas da revisão: lê como antes.
-  if (error?.code === '42703') ({ data, error } = await c.from('v_documentos_campo').select(COLUNAS_LISTA).order('criado_em', { ascending: false }).limit(500))
+  // Da mais nova para a mais velha: sem a 0028 (ou a 0026), a view não tem
+  // as colunas dela, e a lista lê como antes em vez de quebrar.
+  let data: unknown[] | null = null
+  let error: { code?: string; message?: string } | null = null
+  for (const colunas of [COLUNAS_LISTA + COLUNAS_0026 + COLUNAS_0028, COLUNAS_LISTA + COLUNAS_0026, COLUNAS_LISTA]) {
+    ;({ data, error } = await c.from('v_documentos_campo').select(colunas).order('criado_em', { ascending: false }).limit(500))
+    if (error?.code !== '42703') break
+  }
   if (error) erroDoBanco(error)
   return (data ?? []) as unknown as DocumentoCampo[]
 }
@@ -448,6 +458,10 @@ export interface DocumentoPeloLink {
   /** 0026: a revisão, e se foi alterado (o link deixa de assinar). */
   revisao?: number
   substituido?: boolean
+  /** 0028: a revisão é uma correção administrativa — a nota vai no papel. */
+  correcao_motivo?: string | null
+  correcao_por?: string | null
+  correcao_em?: string | null
   cliente_nome: string | null
   cliente_cargo: string | null
   cliente_documento: string | null
@@ -592,3 +606,29 @@ export const nomeDoArquivo = (doc: { numero: number | null; numero_base?: number
 
 /** A linha que conta: tem equipamento ou patrimônio escrito. */
 export const linhaPreenchida = (e: LinhaEquipamento) => !!(e.descricao.trim() || e.patrimonio.trim())
+
+// ---------------------------------------------------------------- a correção administrativa (0028)
+/**
+ * Corrige os dados de um documento assinado SEM colher assinatura de novo: a
+ * revisão nova leva as duas assinaturas da original, e o papel diz isso. Só o
+ * escritório; o motivo é obrigatório. Devolve o id da revisão.
+ */
+export async function corrigirDocumento(originalId: string, dados: DadosDocumento, motivo: string): Promise<string> {
+  const c = supa()
+  if (!c) {
+    const [o] = await db.select<DocumentoCampo>('v_documentos_campo', { eq: { id: originalId } })
+    const [r] = await db.insert<{ id: string }>('v_documentos_campo', [{
+      ...o, id: crypto.randomUUID(), dados, substitui_id: originalId, numero_base: o.numero_base ?? o.numero,
+      revisao: (o.revisao ?? 0) + 1, correcao_motivo: motivo, correcao_por: 'Demonstração', correcao_em: new Date().toISOString(),
+      cliente_via: o.cliente_via ? 'correcao' : null, criado_em: new Date().toISOString(),
+    }])
+    await db.update('v_documentos_campo', originalId, { substituido_por_id: r.id })
+    return r.id
+  }
+  const { data, error } = await c.rpc('corrigir_documento_campo', { p_original: originalId, p_dados: dados, p_motivo: motivo })
+  if (error) {
+    if (error.code === 'PGRST202') throw new Error('Para corrigir sem nova assinatura, falta rodar a migração 0028 no Supabase.')
+    throw new Error((error.message ?? '').replace(/^.*?:\s*/, '') || 'Não foi possível corrigir.')
+  }
+  return data as string
+}
