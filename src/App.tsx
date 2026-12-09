@@ -34,6 +34,8 @@ const Historico = tela(() => import('./pages/Historico'), 'Historico')
 const Relatorios = tela(() => import('./pages/Relatorios'), 'Relatorios')
 const Conferencias = tela(() => import('./pages/Conferencias'), 'Conferencias')
 const Arquivo = tela(() => import('./pages/Arquivo'), 'Arquivo')
+const Documentos = tela(() => import('./pages/Documentos'), 'Documentos')
+const AssinarPorLink = lazy(() => import('./pages/AssinarPorLink').then(m => ({ default: m.AssinarPorLink })))
 
 function Protegido() {
   const { usuario, carregando } = useAuth()
@@ -64,12 +66,16 @@ function Protegido() {
           <Route path="arquivo" element={<Arquivo />} />
           <Route path="historico" element={<Historico />} />
           <Route path="relatorios" element={<Relatorios />} />
+          <Route path="documentos" element={<Documentos />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>
     </DataProvider>
   )
 }
+
+// `/assinar/<uuid>`: a página que o cliente abre pelo link, fora do login.
+const linkDeAssinatura = /^\/assinar\/([0-9a-f-]{36})\/?$/i.exec(window.location.pathname)?.[1] ?? null
 
 export default function App() {
   return (
@@ -80,7 +86,8 @@ export default function App() {
             {/* O Suspense fica dentro dos provedores: trocar de tela não pode
                 desmontar os dados nem a sessão. */}
             <Suspense fallback={<Carregando texto="Abrindo…" />}>
-              <Protegido />
+              {/* O link de assinatura do cliente (0023) abre SEM login. */}
+              {linkDeAssinatura ? <AssinarPorLink token={linkDeAssinatura} /> : <Protegido />}
             </Suspense>
           </AuthProvider>
         </PrintProvider>

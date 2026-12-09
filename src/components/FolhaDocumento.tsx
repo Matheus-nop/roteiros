@@ -1,0 +1,176 @@
+// A folha do documento de campo, no desenho dos comprovantes do Sisloc: a
+// moldura com a logomarca, a caixa do número no canto, o título, o quadro do
+// cliente, a declaração, os equipamentos, as observações e as duas assinaturas.
+// E, no pé, o aviso de que foi gerado pelo aplicativo — é o que separa este
+// papel do que o Sisloc emitiria.
+import type { ReactNode } from 'react'
+import { EMPRESA, MODELOS, dataCurta, dataHora, dataPorExtenso, numeroDoc, type DadosDocumento, type TipoDocumento } from '../lib/documentos'
+
+export interface Assinante {
+  nome: string | null
+  cargo: string | null
+  documento: string | null
+  assinatura: string | null
+  em: string | null
+}
+
+const B = 'border-[#555]'
+
+function Linha({ rotulo, children, larga }: { rotulo: string; children: ReactNode; larga?: boolean }) {
+  return (
+    <div className={larga ? 'col-span-2 flex gap-2' : 'flex gap-2'}>
+      <span className="w-[27mm] shrink-0 font-bold">{rotulo}:</span>
+      <span className="min-w-0 flex-1 uppercase tracking-wide">{children || ''}</span>
+    </div>
+  )
+}
+
+function Assinatura({ titulo, p, emissor }: { titulo: string; p: Assinante; emissor?: boolean }) {
+  return (
+    <div className="flex flex-col items-center text-center text-[10.5px]">
+      <span className="mb-1">{titulo}</span>
+      <div className="flex h-[24mm] w-full items-end justify-center">
+        {p.assinatura
+          ? <img src={p.assinatura} alt={`Assinatura de ${p.nome ?? ''}`} className="max-h-[24mm] max-w-[70mm] object-contain" />
+          : <span className="mb-2 text-[9.5px] italic text-slate-400">{emissor ? '' : 'aguardando a assinatura'}</span>}
+      </div>
+      <div className="mt-1 w-[72mm] border-t border-black" />
+      <div className="mt-1 leading-[1.45]">
+        <div>Cargo: {p.cargo || '—'}</div>
+        <div>Nome: {p.nome || '—'}</div>
+        <div>Documento: {p.documento || '—'}</div>
+        <div>Data da Ass.: {p.em ? dataHora(p.em) : '—'}</div>
+      </div>
+    </div>
+  )
+}
+
+export function FolhaDocumento({ tipo, numero, dados, nosso, cliente, emitidoEm, rascunho }: {
+  tipo: TipoDocumento
+  numero: number | null
+  dados: DadosDocumento
+  nosso: Assinante
+  cliente: Assinante
+  emitidoEm: string | null
+  /** Pré-visualização antes de salvar: tarja no topo. */
+  rascunho?: boolean
+}) {
+  const m = MODELOS[tipo]
+  const eqs = dados.equipamentos.filter(e => e.descricao.trim() || e.patrimonio.trim())
+  const quando = emitidoEm ?? new Date().toISOString()
+
+  return (
+    <div className="folha-documento mx-auto w-[194mm] bg-white font-sans text-[11px] leading-snug text-black" style={{ breakInside: 'avoid' }}>
+      {rascunho && (
+        <div className="mb-2 rounded bg-amber-100 px-3 py-1.5 text-center text-[11px] font-bold text-amber-900 print:hidden">
+          PRÉ-VISUALIZAÇÃO — o documento ganha número e vale depois de salvo com as assinaturas
+        </div>
+      )}
+      <div className={`border ${B}`}>
+        {/* cabeçalho */}
+        <div className={`flex border-b ${B}`}>
+          <div className="flex w-[40mm] shrink-0 items-center justify-center p-2">
+            <img src="/logo.png" alt="Grupo Nova Opção" className="max-h-[16mm] w-auto" />
+          </div>
+          <div className="flex-1 px-2 py-1.5 text-center">
+            <div className="text-[12px] font-extrabold tracking-[0.12em]">{EMPRESA.razao}</div>
+            <div className="text-[9px] leading-tight">{EMPRESA.endereco}</div>
+            <div className="text-[9px] leading-tight">{EMPRESA.contato}</div>
+            <div className="text-[9px] leading-tight text-blue-700 underline">{EMPRESA.site}</div>
+            <div className="text-[9.5px] italic">{EMPRESA.social}</div>
+          </div>
+          <div className={`flex w-[38mm] shrink-0 flex-col border-l ${B} text-center`}>
+            <div className={`flex-1 border-b ${B} px-1 py-1.5`}>
+              <div className="text-[10px] font-extrabold tracking-[0.14em]">COMPROVANTE</div>
+              <div className="text-[11px]">{numeroDoc(numero)}</div>
+            </div>
+            <div className="flex-1 px-1 py-1.5">
+              <div className="text-[10px] font-extrabold tracking-[0.14em]">{m.rotuloReferencia}</div>
+              <div className="text-[11px]">{dados.referencia || '—'}</div>
+            </div>
+          </div>
+        </div>
+
+        {/* título */}
+        <div className={`border-b ${B} py-1 text-center text-[13px] font-extrabold tracking-[0.06em]`}>{m.titulo}</div>
+
+        {/* quadro do cliente */}
+        <div className={`grid grid-cols-2 gap-x-4 gap-y-0.5 border-b ${B} px-2 py-1.5`}>
+          <Linha rotulo="Data Prevista">{dataCurta(dados.data_prevista)}</Linha>
+          <Linha rotulo="Data Emissão">{dataHora(quando)}</Linha>
+          <Linha rotulo="Cliente" larga>{dados.cliente}</Linha>
+          <Linha rotulo="Endereço" larga>{dados.endereco}</Linha>
+          <Linha rotulo="CNPJ">{dados.cnpj}</Linha>
+          <Linha rotulo="Fone">{dados.fone}</Linha>
+          <Linha rotulo={m.rotuloLocal} larga>{dados.local}</Linha>
+          {dados.obra && <Linha rotulo="Obra" larga>{dados.obra}</Linha>}
+          <Linha rotulo="Contato">{dados.contato}</Linha>
+          <Linha rotulo="Fone Contato">{dados.fone_contato}</Linha>
+        </div>
+
+        {dados.contrato && (
+          <div className={`border-b ${B} px-2 py-1 text-[11.5px] font-extrabold tracking-[0.08em]`}>CONTRATO DE LOCAÇÃO: {dados.contrato}</div>
+        )}
+
+        <div className={`border-b ${B} px-2 py-1.5`}>{m.declaracao}</div>
+
+        {/* equipamentos */}
+        <table className={`w-full border-b ${B} text-[11px]`}>
+          <thead>
+            <tr className="text-left">
+              <th className="w-[14mm] px-2 py-1 text-center">Qtde.</th>
+              <th className="w-[12mm] px-1 py-1 text-center">Un.</th>
+              <th className="w-[18mm] px-1 py-1 text-center">Código</th>
+              <th className="px-2 py-1">Equipamentos</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(eqs.length ? eqs : [{ qtde: '', un: '', codigo: '', descricao: '', patrimonio: '' }]).map((e, i) => (
+              <tr key={i} className={`border-t ${B}`}>
+                <td className="px-2 py-1 text-center">{e.qtde}</td>
+                <td className="px-1 py-1 text-center">{e.un}</td>
+                <td className="px-1 py-1 text-center">{e.codigo}</td>
+                <td className="px-2 py-1 uppercase tracking-wide">{[e.descricao, e.patrimonio].filter(Boolean).join('  ')}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+
+        {/* manutenção ou observações */}
+        <div className={`min-h-[18mm] border-b ${B} px-2 py-1.5`}>
+          {m.manutencao ? (
+            <div className="space-y-0.5">
+              <div><b>Relato do Cliente:</b> {dados.relato}</div>
+              <div><b>Problema:</b> {dados.problema}</div>
+              <div><b>Observações Técnicas:</b> {dados.observacoes}</div>
+            </div>
+          ) : (
+            <div><b>Observações:</b> <span className="whitespace-pre-wrap uppercase">{dados.observacoes}</span></div>
+          )}
+        </div>
+
+        {m.manutencao && (
+          <div className={`border-b ${B} px-2 py-1.5`}>
+            <div>Tipo de Manutenção: {m.manutencao}</div>
+            <div className="tracking-wide">Responsável pela execução da Ordem de Manutenção: {(nosso.nome ?? '').toUpperCase()}</div>
+          </div>
+        )}
+
+        <div className="px-2 pt-1.5 tracking-wide"><span className="uppercase">{dados.cidade || 'NOVA IGUAÇU'}</span>, {dataPorExtenso(quando)}</div>
+
+        {/* assinaturas */}
+        <div className="grid grid-cols-2 gap-6 px-4 pb-3 pt-2" style={{ breakInside: 'avoid' }}>
+          <Assinatura titulo={m.nossoRotulo} p={nosso} emissor />
+          <Assinatura titulo={m.clienteRotulo} p={cliente} />
+        </div>
+
+        {/* o aviso do aplicativo */}
+        <div className={`border-t ${B} bg-[#f3f4f6] px-2 py-1.5 text-center text-[9.5px] leading-snug`}>
+          <b>Documento gerado pelo aplicativo Roteiros — Grupo Nova Opção</b>, em contingência do Sisloc ·{' '}
+          {numeroDoc(numero)} · emitido em {dataHora(quando)} por {nosso.nome || '—'}.
+          {' '}Assinaturas eletrônicas colhidas no aplicativo{cliente.assinatura ? '' : ' — falta a do cliente'}. Lançar no Sisloc quando o sistema voltar.
+        </div>
+      </div>
+    </div>
+  )
+}
