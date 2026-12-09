@@ -133,8 +133,9 @@ export function dadosDosCards(cards: Demanda[]): DadosDocumento {
   const c0 = cards[0]
   if (!c0) return d
   d.cliente = c0.cliente_nome ?? ''
+  // O `local` do card é a região ("PENHA - ZONA NORTE"), não o endereço: o
+  // endereço vem do CRM (`clientesDoCrm`), ou se digita.
   d.local = c0.local ?? ''
-  d.endereco = c0.local ?? ''
   d.referencia = [...new Set(cards.map(c => c.om).filter(Boolean))].join(' / ')
   d.data_prevista = c0.data_planejada ?? ''
   d.equipamentos = cards.map(c => ({
@@ -347,3 +348,114 @@ export function textoDoWhatsApp(doc: { numero: number; tipo: TipoDocumento; dado
   return `Olá! Segue o ${MODELOS[doc.tipo].titulo.toLowerCase()} ${numeroDoc(doc.numero)} da Nova Opção` +
     `${doc.dados.cliente ? ` (${doc.dados.cliente})` : ''} para sua assinatura: ${linkDeAssinatura(doc.link_token)}`
 }
+
+// ---------------------------------------------------------------- o cliente do CRM (0024)
+export interface ClienteCrm {
+  empresa_id: number
+  nome: string
+  razao_social: string | null
+  documento: string | null
+  endereco: string | null
+  telefone: string | null
+  contato: string | null
+  contato_telefone: string | null
+  codigo_sisloc: number | null
+  sisloc_situacao: string | null
+}
+
+/** 14 dígitos é CNPJ, 11 é CPF; o resto sai como veio. */
+export function formatarDocumento(d: string | null | undefined): string {
+  const n = (d ?? '').replace(/\D/g, '')
+  if (n.length === 14) return n.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5')
+  if (n.length === 11) return n.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4')
+  return d ?? ''
+}
+
+/** O CRM guarda 5521999990000; o papel mostra (21) 99999-0000. */
+export function formatarTelefone(t: string | null | undefined): string {
+  const n = (t ?? '').replace(/\D/g, '').replace(/^55(?=\d{10,11}$)/, '')
+  if (n.length === 11) return `(${n.slice(0, 2)}) ${n.slice(2, 7)}-${n.slice(7)}`
+  if (n.length === 10) return `(${n.slice(0, 2)}) ${n.slice(2, 6)}-${n.slice(6)}`
+  return t ?? ''
+}
+
+/**
+ * Procura o cliente no CRM: pelo que se digita (3 letras ou mais) ou pelo
+ * cliente do card. Sem a 0024, ou no modo demonstração, devolve nada — o
+ * documento continua se preenchendo à mão.
+ */
+export async function clientesDoCrm(p: { busca?: string; clienteId?: string | null }): Promise<ClienteCrm[]> {
+  const c = supa()
+  if (!p.clienteId && (p.busca ?? '').trim().length < 3) return []
+  if (!c) {
+    // Demonstração: duas empresas de mentira, para a busca aparecer na tela.
+    const t = (p.busca ?? '').trim().toUpperCase()
+    return CRM_DEMO.filter(e => !p.clienteId && [e.nome, e.razao_social ?? '', e.documento ?? ''].some(x => x.toUpperCase().includes(t)))
+  }
+  const { data, error } = await c.rpc('clientes_do_crm', { p_busca: p.busca ?? null, p_cliente: p.clienteId ?? null })
+  if (error) return []
+  return (data ?? []) as ClienteCrm[]
+}
+
+/** O que o cliente do CRM põe no papel. Só preenche o que está vazio, menos o nome. */
+export function aplicarClienteCrm(d: DadosDocumento, c: ClienteCrm, sobrescrever = false): DadosDocumento {
+  const vale = (atual: string, novo: string) => (sobrescrever || !atual.trim() ? novo || atual : atual)
+  return {
+    ...d,
+    cliente: c.razao_social || c.nome,
+    cnpj: vale(d.cnpj, formatarDocumento(c.documento)),
+    endereco: vale(d.endereco, c.endereco ?? ''),
+    fone: vale(d.fone, formatarTelefone(c.telefone)),
+    contato: vale(d.contato, c.contato ?? ''),
+    fone_contato: vale(d.fone_contato, formatarTelefone(c.contato_telefone)),
+  }
+}
+
+const CRM_DEMO: ClienteCrm[] = [
+  { empresa_id: 1, nome: 'CONSTRUTORA EXEMPLO', razao_social: 'CONSTRUTORA EXEMPLO LTDA', documento: '12345678000190',
+    endereco: 'RUA DAS OBRAS, 100 - CENTRO - NOVA IGUAÇU - RJ', telefone: '552137734358', contato: 'MARCOS',
+    contato_telefone: '5521970048485', codigo_sisloc: 1234, sisloc_situacao: 'Normal' },
+  { empresa_id: 2, nome: 'OBRAS DO TESTE', razao_social: 'OBRAS DO TESTE ENGENHARIA LTDA', documento: '98765432000110',
+    endereco: 'AV. BRASIL, 5000 - PENHA - RIO DE JANEIRO - RJ', telefone: null, contato: 'ANA', contato_telefone: '5521988887777',
+    codigo_sisloc: 77, sisloc_situacao: 'Bloqueado' },
+]
+
+// ---------------------------------------------------------------- a nossa assinatura guardada (0025)
+export interface AssinaturaGuardada {
+  nome: string | null
+  cargo: string | null
+  documento: string | null
+  assinatura: string | null
+}
+
+const CHAVE_DEMO_ASSINATURA = 'roteiros-assinatura-guardada'
+
+/** A última que a pessoa guardou. Sem a 0025, nenhuma — assina na hora, como antes. */
+export async function lerAssinaturaGuardada(usuarioId: string): Promise<AssinaturaGuardada | null> {
+  const c = supa()
+  if (!c) {
+    try { return JSON.parse(localStorage.getItem(CHAVE_DEMO_ASSINATURA) ?? 'null') } catch { return null }
+  }
+  const { data, error } = await c.from('assinaturas_guardadas').select('nome, cargo, documento, assinatura')
+    .eq('usuario_id', usuarioId).order('id', { ascending: false }).limit(1)
+  if (error) return null
+  const a = (data?.[0] ?? null) as AssinaturaGuardada | null
+  return a?.assinatura ? a : null
+}
+
+/** Guarda (ou, com `assinatura` nula, esquece) a assinatura de quem está logado. */
+export async function guardarAssinatura(a: AssinaturaGuardada): Promise<void> {
+  const c = supa()
+  if (!c) { localStorage.setItem(CHAVE_DEMO_ASSINATURA, JSON.stringify(a)); return }
+  const { error } = await c.from('assinaturas_guardadas').insert({
+    nome: a.nome?.trim() || null, cargo: a.cargo?.trim() || null, documento: a.documento?.trim() || null, assinatura: a.assinatura,
+  })
+  if (error) {
+    if (error.code === 'PGRST205' || error.code === '42P01') throw new Error('Para guardar a assinatura, falta rodar a migração 0025 no Supabase.')
+    throw new Error(error.message)
+  }
+}
+
+/** O nome do PDF. Sem acento: com "ç" ou "ã" o navegador descarta o nome e salva como "download". */
+export const nomeDoArquivo = (doc: { numero: number | null; tipo: TipoDocumento; dados: DadosDocumento }) =>
+  `${numeroDoc(doc.numero)} ${MODELOS[doc.tipo].rotulo} ${doc.dados.cliente}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 90) + '.pdf'

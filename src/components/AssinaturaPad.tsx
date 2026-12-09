@@ -1,5 +1,6 @@
 // O quadro de assinatura: dedo no celular, caneta no tablet, mouse no computador.
 //
+// O quadro é sempre BRANCO com tinta escura, mesmo no tema escuro: é papel.
 // Desenha em coordenadas de tela multiplicadas pela densidade do aparelho (o
 // traço não sai serrilhado) e exporta um PNG de 600 px de largura com fundo
 // transparente — dezenas de KB, que cabem na linha do banco (0023).
@@ -67,7 +68,7 @@ export function AssinaturaPad({ onChange, altura = 170 }: { onChange(png: string
 
   return (
     <div>
-      <div className="relative rounded-xl bg-white ring-1 ring-slate-300">
+      <div className="relative rounded-xl bg-[#ffffff] ring-1 ring-[#cbd5e1] [color-scheme:light]">
         <canvas
           ref={ref}
           style={{ height: altura, touchAction: 'none' }}
@@ -103,11 +104,11 @@ export function AssinaturaPad({ onChange, altura = 170 }: { onChange(png: string
           onPointerCancel={() => { desenhando.current = false; ultimo.current = null }}
         />
         {vazio && (
-          <span className="pointer-events-none absolute inset-0 flex items-center justify-center text-[13px] text-slate-400">
+          <span className="pointer-events-none absolute inset-0 flex items-center justify-center text-[13px] text-[#94a3b8]">
             Assine aqui com o dedo (ou o mouse)
           </span>
         )}
-        <div className="pointer-events-none absolute inset-x-6 bottom-8 border-b border-dashed border-slate-300" />
+        <div className="pointer-events-none absolute inset-x-6 bottom-8 border-b border-dashed border-[#cbd5e1]" />
       </div>
       <div className="mt-1.5 flex justify-end">
         <button type="button" onClick={limpar} className="toque inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[12px] font-semibold text-slate-500 hover:bg-slate-100">

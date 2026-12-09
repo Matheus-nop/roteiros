@@ -3,7 +3,7 @@
 // cliente, a declaração, os equipamentos, as observações e as duas assinaturas.
 // E, no pé, o aviso de que foi gerado pelo aplicativo — é o que separa este
 // papel do que o Sisloc emitiria.
-import type { ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { EMPRESA, MODELOS, dataCurta, dataHora, dataPorExtenso, numeroDoc, type DadosDocumento, type TipoDocumento } from '../lib/documentos'
 
 export interface Assinante {
@@ -32,9 +32,9 @@ function Assinatura({ titulo, p, emissor }: { titulo: string; p: Assinante; emis
       <div className="flex h-[24mm] w-full items-end justify-center">
         {p.assinatura
           ? <img src={p.assinatura} alt={`Assinatura de ${p.nome ?? ''}`} className="max-h-[24mm] max-w-[70mm] object-contain" />
-          : <span className="mb-2 text-[9.5px] italic text-slate-400">{emissor ? '' : 'aguardando a assinatura'}</span>}
+          : <span className="mb-2 text-[9.5px] italic text-[#94a3b8]">{emissor ? '' : 'aguardando a assinatura'}</span>}
       </div>
-      <div className="mt-1 w-[72mm] border-t border-black" />
+      <div className="mt-1 w-[72mm] border-t border-[#000000]" />
       <div className="mt-1 leading-[1.45]">
         <div>Cargo: {p.cargo || '—'}</div>
         <div>Nome: {p.nome || '—'}</div>
@@ -60,9 +60,9 @@ export function FolhaDocumento({ tipo, numero, dados, nosso, cliente, emitidoEm,
   const quando = emitidoEm ?? new Date().toISOString()
 
   return (
-    <div className="folha-documento mx-auto w-[194mm] bg-white font-sans text-[11px] leading-snug text-black" style={{ breakInside: 'avoid' }}>
+    <div className="folha-documento mx-auto w-[194mm] bg-[#ffffff] font-sans text-[11px] leading-snug text-[#000000] [color-scheme:light]" style={{ breakInside: 'avoid' }}>
       {rascunho && (
-        <div className="mb-2 rounded bg-amber-100 px-3 py-1.5 text-center text-[11px] font-bold text-amber-900 print:hidden">
+        <div className="mb-2 rounded bg-[#fef3c7] px-3 py-1.5 text-center text-[11px] font-bold text-[#78350f] print:hidden">
           PRÉ-VISUALIZAÇÃO — o documento ganha número e vale depois de salvo com as assinaturas
         </div>
       )}
@@ -76,7 +76,7 @@ export function FolhaDocumento({ tipo, numero, dados, nosso, cliente, emitidoEm,
             <div className="text-[12px] font-extrabold tracking-[0.12em]">{EMPRESA.razao}</div>
             <div className="text-[9px] leading-tight">{EMPRESA.endereco}</div>
             <div className="text-[9px] leading-tight">{EMPRESA.contato}</div>
-            <div className="text-[9px] leading-tight text-blue-700 underline">{EMPRESA.site}</div>
+            <div className="text-[9px] leading-tight text-[#1d4ed8] underline">{EMPRESA.site}</div>
             <div className="text-[9.5px] italic">{EMPRESA.social}</div>
           </div>
           <div className={`flex w-[38mm] shrink-0 flex-col border-l ${B} text-center`}>
@@ -171,6 +171,30 @@ export function FolhaDocumento({ tipo, numero, dados, nosso, cliente, emitidoEm,
           {' '}Assinaturas eletrônicas colhidas no aplicativo{cliente.assinatura ? '' : ' — falta a do cliente'}. Lançar no Sisloc quando o sistema voltar.
         </div>
       </div>
+    </div>
+  )
+}
+
+/**
+ * A folha na tela: no celular o A4 não cabe, e rolar de lado esconde metade
+ * do documento. Aqui ela encolhe até caber na largura (o `zoom`, que o Safari
+ * e o Chrome entendem), sem mexer no PDF nem na impressão.
+ */
+export function FolhaNaTela({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [zoom, setZoom] = useState(1)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const ajustar = () => setZoom(Math.min(1, (el.clientWidth - 8) / 740))
+    ajustar()
+    const ro = new ResizeObserver(ajustar)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  return (
+    <div ref={ref} className="overflow-hidden rounded-xl bg-slate-200/60 p-1 sm:p-4">
+      <div style={{ zoom }}>{children}</div>
     </div>
   )
 }
