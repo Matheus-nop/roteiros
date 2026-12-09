@@ -13,7 +13,8 @@
 // O que o técnico NÃO faz aqui: fechar o roteiro do dia (é do PCM/expedição, e a RLS
 // nem deixaria gravar o fechamento) e mexer em roteiro de outra pessoa.
 import { Check, ChevronDown, Clock, FileSignature, MapPin, Navigation, Play, Printer, CheckCircle2, CircleDashed, Undo2, X } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { listarRascunhos, type Rascunho } from '../lib/documentos'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuth'
 import { useData } from '../hooks/useData'
@@ -46,6 +47,15 @@ export function MeuRoteiro() {
   const executar = pode('roteiro.executar')
 
   const encerradas = useEncerradas(useMemo(() => [data], [data]), tecnicoId)
+
+  // O documento já pronto (rascunho de chamado, 0031): o card abre nele, e não num em branco.
+  const [rascunhos, setRascunhos] = useState<Rascunho[]>([])
+  useEffect(() => { let vivo = true; listarRascunhos().then(r => { if (vivo) setRascunhos(r) }); return () => { vivo = false } }, [tecnicoId, data])
+  const rascunhoDa = useMemo(() => {
+    const m = new Map<string, string>()
+    for (const r of rascunhos) for (const id of [r.demanda_id, ...(r.demanda_ids ?? [])]) if (id) m.set(id, r.id)
+    return m
+  }, [rascunhos])
   const abertas = useMemo(
     () => demandas.filter(d => STATUS_EM_ROTA.includes(d.status) && d.tecnico_id === tecnicoId && d.data_planejada === data),
     [demandas, tecnicoId, data])
@@ -115,7 +125,7 @@ export function MeuRoteiro() {
       <div className="mt-3 space-y-2.5">
         {paradas.map((its, i) => (
           <Parada key={its[0].id} itens={its} numero={i + 1}
-            executar={executar}
+            executar={executar} rascunhoDa={rascunhoDa}
             onFinalizar={lista => {
               // Sem toast: a barra do rodapé já diz o que aconteceu, e o aviso cairia
               // exatamente em cima do botão "Desfazer" nos primeiros segundos — que é
@@ -212,8 +222,10 @@ function Cabecalho({ tecnico, veiculo, data, onData, feitas, total, naRua, podeT
 }
 
 // ---------------------------------------------------------------- uma parada (cliente + local)
-function Parada({ itens, numero, executar, onFinalizar, onPendente, onDesfazer }: {
+function Parada({ itens, numero, executar, rascunhoDa, onFinalizar, onPendente, onDesfazer }: {
   itens: Demanda[]; numero: number; executar: boolean
+  /** demanda → rascunho do chamado que a abriu (o documento já preenchido). */
+  rascunhoDa: Map<string, string>
   onFinalizar(lista: Demanda[]): void; onPendente(lista: Demanda[]): void
   onDesfazer?(d: Demanda): void
 }) {
@@ -249,12 +261,19 @@ function Parada({ itens, numero, executar, onFinalizar, onPendente, onDesfazer }
       {aberta && (
         <div className="divide-y divide-slate-100 border-t border-slate-100">
           {itens.map(d => <Item key={d.id} d={d} executar={executar} onFinalizar={() => onFinalizar([d])} onPendente={() => onPendente([d])} onDesfazer={onDesfazer}
-            onDocumento={() => nav('/documentos?novo=1', { state: { cards: [d] } })} />)}
+            documentoPronto={rascunhoDa.has(d.id)}
+            onDocumento={() => rascunhoDa.has(d.id)
+              ? nav(`/documentos?rascunho=${rascunhoDa.get(d.id)}`)
+              : nav('/documentos?novo=1', { state: { cards: [d] } })} />)}
 
           {/* O comprovante quando o Sisloc está fora (0023): nasce do card, com a assinatura do cliente. */}
           {itens.length > 1 && (
             <div className="px-3 pt-3">
-              <button onClick={() => nav('/documentos?novo=1', { state: { cards: itens.filter(d => d.status !== 'CANCELADO') } })}
+              <button onClick={() => {
+                const pronto = itens.map(d => rascunhoDa.get(d.id)).find(Boolean)
+                if (pronto) nav(`/documentos?rascunho=${pronto}`)
+                else nav('/documentos?novo=1', { state: { cards: itens.filter(d => d.status !== 'CANCELADO') } })
+              }}
                 className="toque flex w-full items-center justify-center gap-2 rounded-xl bg-white py-2.5 text-[13.5px] font-bold text-brand-700 ring-1 ring-brand-200 transition hover:bg-brand-50">
                 <FileSignature size={16} />Documento da parada ({itens.length} itens)
               </button>
@@ -276,10 +295,11 @@ function Parada({ itens, numero, executar, onFinalizar, onPendente, onDesfazer }
 }
 
 // ---------------------------------------------------------------- um item dentro da parada
-function Item({ d, executar, onFinalizar, onPendente, onDesfazer, onDocumento }: {
+function Item({ d, executar, onFinalizar, onPendente, onDesfazer, onDocumento, documentoPronto }: {
   d: Demanda; executar: boolean; onFinalizar(): void; onPendente(): void
   onDesfazer?(d: Demanda): void
   onDocumento(): void
+  documentoPronto?: boolean
 }) {
   const feito = d.status === 'FINALIZADO'
   const cancelado = d.status === 'CANCELADO'
@@ -301,7 +321,7 @@ function Item({ d, executar, onFinalizar, onPendente, onDesfazer, onDocumento }:
             {!cancelado && (
               <button onClick={onDocumento} title="Comprovante com a assinatura do cliente (quando o Sisloc está fora)"
                 className="ml-auto inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[12px] font-bold text-brand-700 ring-1 ring-brand-200 hover:bg-brand-50">
-                <FileSignature size={13} />Documento
+                <FileSignature size={13} />{documentoPronto ? 'Documento pronto' : 'Documento'}
               </button>
             )}
           </div>
