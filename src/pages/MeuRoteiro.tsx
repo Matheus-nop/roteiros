@@ -12,8 +12,9 @@
 //
 // O que o técnico NÃO faz aqui: fechar o roteiro do dia (é do PCM/expedição, e a RLS
 // nem deixaria gravar o fechamento) e mexer em roteiro de outra pessoa.
-import { Check, ChevronDown, Clock, MapPin, Navigation, Play, Printer, CheckCircle2, CircleDashed, Undo2, X } from 'lucide-react'
+import { Check, ChevronDown, Clock, FileSignature, MapPin, Navigation, Play, Printer, CheckCircle2, CircleDashed, Undo2, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuth'
 import { useData } from '../hooks/useData'
 import { useToast } from '../hooks/useToast'
@@ -217,6 +218,7 @@ function Parada({ itens, numero, executar, onFinalizar, onPendente, onDesfazer }
   onDesfazer?(d: Demanda): void
 }) {
   const p0 = itens[0]
+  const nav = useNavigate()
   const abertos = itens.filter(d => STATUS_EM_ROTA.includes(d.status))
   const concluida = abertos.length === 0
   // Parada resolvida começa recolhida: o que importa é o que ainda falta.
@@ -246,7 +248,18 @@ function Parada({ itens, numero, executar, onFinalizar, onPendente, onDesfazer }
 
       {aberta && (
         <div className="divide-y divide-slate-100 border-t border-slate-100">
-          {itens.map(d => <Item key={d.id} d={d} executar={executar} onFinalizar={() => onFinalizar([d])} onPendente={() => onPendente([d])} onDesfazer={onDesfazer} />)}
+          {itens.map(d => <Item key={d.id} d={d} executar={executar} onFinalizar={() => onFinalizar([d])} onPendente={() => onPendente([d])} onDesfazer={onDesfazer}
+            onDocumento={() => nav('/documentos?novo=1', { state: { cards: [d] } })} />)}
+
+          {/* O comprovante quando o Sisloc está fora (0023): nasce do card, com a assinatura do cliente. */}
+          {itens.length > 1 && (
+            <div className="px-3 pt-3">
+              <button onClick={() => nav('/documentos?novo=1', { state: { cards: itens.filter(d => d.status !== 'CANCELADO') } })}
+                className="toque flex w-full items-center justify-center gap-2 rounded-xl bg-white py-2.5 text-[13.5px] font-bold text-brand-700 ring-1 ring-brand-200 transition hover:bg-brand-50">
+                <FileSignature size={16} />Documento da parada ({itens.length} itens)
+              </button>
+            </div>
+          )}
 
           {executar && abertos.length > 1 && (
             <div className="p-3">
@@ -263,9 +276,10 @@ function Parada({ itens, numero, executar, onFinalizar, onPendente, onDesfazer }
 }
 
 // ---------------------------------------------------------------- um item dentro da parada
-function Item({ d, executar, onFinalizar, onPendente, onDesfazer }: {
+function Item({ d, executar, onFinalizar, onPendente, onDesfazer, onDocumento }: {
   d: Demanda; executar: boolean; onFinalizar(): void; onPendente(): void
   onDesfazer?(d: Demanda): void
+  onDocumento(): void
 }) {
   const feito = d.status === 'FINALIZADO'
   const cancelado = d.status === 'CANCELADO'
@@ -284,6 +298,12 @@ function Item({ d, executar, onFinalizar, onPendente, onDesfazer }: {
             <span className={d.patrimonio ? 'font-mono font-semibold text-slate-700' : ''}>{fmtPatrimonio(d)}</span>
             <span className="om">OS {d.om ?? '—'}</span>
             {d.status_separacao !== 'SEPARADO' && !encerrado && <span className="font-semibold text-amber-700">material não separado</span>}
+            {!cancelado && (
+              <button onClick={onDocumento} title="Comprovante com a assinatura do cliente (quando o Sisloc está fora)"
+                className="ml-auto inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[12px] font-bold text-brand-700 ring-1 ring-brand-200 hover:bg-brand-50">
+                <FileSignature size={13} />Documento
+              </button>
+            )}
           </div>
           {d.observacao && <p className="mt-1.5 rounded-md bg-amber-50 px-2 py-1 text-[12px] text-amber-900">⚠ {d.observacao}</p>}
         </div>
