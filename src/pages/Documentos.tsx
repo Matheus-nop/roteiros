@@ -23,7 +23,7 @@ import { PAPEL_LABEL } from '../lib/status'
 import {
   MODELOS, TIPOS_DOCUMENTO, aplicarClienteCrm, assinarNaTela, clientesDoCrm, formatarDocumento, guardarAssinatura,
   lerAssinaturaGuardada, nomeDoArquivo, type AssinaturaGuardada, apagarRascunho, lerRascunho, listarRascunhos,
-  numeroDoDocumento, retirarAssinatura, salvarRascunho, type Rascunho, dadosDosCards, dadosVazios, dataHora, emitirDocumento, linhaVazia,
+  numeroDoDocumento, retirarAssinatura, linhaPreenchida, type LinhaEquipamento, salvarRascunho, type Rascunho, dadosDosCards, dadosVazios, dataHora, emitirDocumento, linhaVazia,
   linkDeAssinatura, listarDocumentos, lerDocumento, marcarLancado, numeroDoc, textoDoWhatsApp, tipoDoCard,
   type AssinaturaPessoa, type ClienteCrm, type DadosDocumento, type DocumentoCampo, type TipoDocumento,
 } from '../lib/documentos'
@@ -131,7 +131,7 @@ function Lista({ lista, rascunhos, falha, onAtualizar }: { lista: DocumentoCampo
         || (situacao === 'assinados' && d.cliente_assinou_em)
         || (situacao === 'a_lancar' && d.cliente_assinou_em && !d.lancado_no_sisloc))
       && (!t || [numeroDoDocumento(d), d.dados.cliente, d.dados.referencia, d.nosso_nome, d.cliente_nome,
-        ...d.dados.equipamentos.map(e => `${e.descricao} ${e.patrimonio}`)].some(x => (x ?? '').toUpperCase().includes(t))))
+        ...[...d.dados.equipamentos, ...(d.dados.retirados ?? [])].map(e => `${e.descricao} ${e.patrimonio}`)].some(x => (x ?? '').toUpperCase().includes(t))))
   }, [lista, situacao, termo])
 
   const chips: [Situacao, string][] = [['todos', 'Todos'], ['aguardando', 'Esperando o cliente'], ['assinados', 'Assinados'], ['a_lancar', 'A lançar no Sisloc']]
@@ -210,7 +210,8 @@ function Lista({ lista, rascunhos, falha, onAtualizar }: { lista: DocumentoCampo
                 <div className="mt-1 truncate text-[14px] font-semibold text-slate-800">{d.dados.cliente || '—'}</div>
                 <div className="mt-0.5 truncate text-[12px] text-slate-500">
                   {d.dados.referencia && <>{MODELOS[d.tipo].rotuloReferencia} {d.dados.referencia} · </>}
-                  {d.dados.equipamentos.map(e => [e.descricao, e.patrimonio].filter(Boolean).join(' ')).filter(Boolean).join(' · ')}
+                  {(d.dados.retirados?.length ? 'vem: ' + d.dados.retirados.map(e => [e.descricao, e.patrimonio].filter(Boolean).join(' ')).join(' · ') + ' · vai: ' : '')
+                    + d.dados.equipamentos.map(e => [e.descricao, e.patrimonio].filter(Boolean).join(' ')).filter(Boolean).join(' · ')}
                   {' · '}por {d.nosso_nome}
                 </div>
               </button>
@@ -316,8 +317,6 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial }: { lista: Documen
 
   const m = MODELOS[tipo]
   const set = <K extends keyof DadosDocumento>(k: K, v: DadosDocumento[K]) => setDados(d => ({ ...d, [k]: v }))
-  const setEq = (i: number, k: keyof DadosDocumento['equipamentos'][number], v: string) =>
-    setDados(d => ({ ...d, equipamentos: d.equipamentos.map((e, j) => (j === i ? { ...e, [k]: v } : e)) }))
 
   // O último documento do mesmo cliente: CNPJ, endereço e contato não se digitam duas vezes.
   const anterior = useMemo(() => {
@@ -327,7 +326,10 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial }: { lista: Documen
 
   const falta: string[] = []
   if (!dados.cliente.trim()) falta.push('o cliente')
-  if (!dados.equipamentos.some(e => e.descricao.trim() || e.patrimonio.trim())) falta.push('ao menos um equipamento')
+  if (m.troca) {
+    if (!(dados.retirados ?? []).some(linhaPreenchida)) falta.push('o equipamento que está vindo')
+    if (!dados.equipamentos.some(linhaPreenchida)) falta.push('o equipamento que está indo')
+  } else if (!dados.equipamentos.some(linhaPreenchida)) falta.push('ao menos um equipamento')
   if (!nosso.nome.trim()) falta.push('o nosso nome')
   if (!nossaPng) falta.push('a nossa assinatura')
   if (modoCliente === 'tela' && !cliente.nome.trim()) falta.push('o nome de quem assina pelo cliente')
@@ -337,7 +339,11 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial }: { lista: Documen
     if (!usuario || falta.length) return
     setSalvando(true)
     try {
-      const limpos: DadosDocumento = { ...dados, equipamentos: dados.equipamentos.filter(e => e.descricao.trim() || e.patrimonio.trim()) }
+      const limpos: DadosDocumento = {
+        ...dados,
+        equipamentos: dados.equipamentos.filter(linhaPreenchida),
+        retirados: m.troca ? (dados.retirados ?? []).filter(linhaPreenchida) : [],
+      }
       const pessoaNossa: AssinaturaPessoa = {
         ...nosso, assinatura: nossaPng!, em: usarGuardada ? new Date().toISOString() : nossaAss.em!,
       }
@@ -477,21 +483,21 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial }: { lista: Documen
         </div>
       </Bloco>
 
-      <Bloco titulo="3. Equipamentos">
-        <div className="space-y-2">
-          {dados.equipamentos.map((e, i) => (
-            <div key={i} className="grid grid-cols-[4rem_4rem_1fr_auto] gap-2 rounded-lg bg-slate-50 p-2 ring-1 ring-slate-200 sm:grid-cols-[4rem_4rem_6rem_1fr_9rem_auto]">
-              <Input value={e.qtde} onChange={x => setEq(i, 'qtde', x.target.value)} inputMode="decimal" aria-label="Quantidade" />
-              <Input value={e.un} onChange={x => setEq(i, 'un', x.target.value)} aria-label="Unidade" />
-              <Input value={e.codigo} onChange={x => setEq(i, 'codigo', x.target.value)} placeholder="Código" className="hidden sm:block" />
-              <Input value={e.descricao} onChange={x => setEq(i, 'descricao', x.target.value)} placeholder="Equipamento" />
-              <Input value={e.patrimonio} onChange={x => setEq(i, 'patrimonio', x.target.value.toUpperCase())} placeholder="Patrimônio" className="col-span-3 sm:col-span-1" />
-              <button type="button" onClick={() => setDados(d => ({ ...d, equipamentos: d.equipamentos.filter((_, j) => j !== i) }))}
-                className="flex items-center justify-center rounded-lg px-2 text-slate-400 hover:bg-red-50 hover:text-red-600" title="Tirar"><Trash2 size={15} /></button>
+      <Bloco titulo={m.troca ? '3. Equipamentos da troca' : '3. Equipamentos'}>
+        {m.troca ? (
+          <div className="space-y-4">
+            <div>
+              <h3 className="mb-1.5 text-[13px] font-bold text-slate-800">⬅ Que está VINDO — devolvido pelo cliente</h3>
+              <ListaEquipamentos linhas={dados.retirados ?? []} onChange={l => set('retirados', l)} />
             </div>
-          ))}
-          <Botao type="button" onClick={() => setDados(d => ({ ...d, equipamentos: [...d.equipamentos, linhaVazia()] }))}><Plus size={14} />Mais um equipamento</Botao>
-        </div>
+            <div>
+              <h3 className="mb-1.5 text-[13px] font-bold text-slate-800">➡ Que está INDO — enviado ao cliente</h3>
+              <ListaEquipamentos linhas={dados.equipamentos} onChange={l => set('equipamentos', l)} />
+            </div>
+          </div>
+        ) : (
+          <ListaEquipamentos linhas={dados.equipamentos} onChange={l => set('equipamentos', l)} />
+        )}
       </Bloco>
 
       <Bloco titulo={m.manutencao ? '4. Manutenção' : '4. Observações'}>
@@ -502,7 +508,15 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial }: { lista: Documen
             <Campo rotulo="Observações técnicas"><Textarea rows={3} value={dados.observacoes} onChange={e => set('observacoes', e.target.value)} /></Campo>
           </div>
         ) : (
-          <Textarea rows={4} value={dados.observacoes} onChange={e => set('observacoes', e.target.value)} placeholder="Solicitante, estado do equipamento, acessórios…" />
+          <div className="grid gap-3">
+            {m.troca && (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Campo rotulo="Defeito reclamado"><Input value={dados.relato} onChange={e => set('relato', e.target.value)} placeholder="Parou de funcionar" /></Campo>
+                <Campo rotulo="Vendedor"><Input value={dados.vendedor ?? ''} onChange={e => set('vendedor', e.target.value)} /></Campo>
+              </div>
+            )}
+            <Textarea rows={4} value={dados.observacoes} onChange={e => set('observacoes', e.target.value)} placeholder="Solicitante, telefone, estado do equipamento, acessórios…" />
+          </div>
         )}
       </Bloco>
 
@@ -747,5 +761,26 @@ function AssinarNaTela({ onCancelar, onAssinar }: { onCancelar(): void; onAssina
         </Botao>
       </div>
     </section>
+  )
+}
+
+/** As linhas de equipamento do formulário: quantidade, unidade, código, equipamento e patrimônio. */
+function ListaEquipamentos({ linhas, onChange }: { linhas: LinhaEquipamento[]; onChange(l: LinhaEquipamento[]): void }) {
+  const mudar = (i: number, k: keyof LinhaEquipamento, v: string) => onChange(linhas.map((e, j) => (j === i ? { ...e, [k]: v } : e)))
+  return (
+    <div className="space-y-2">
+      {linhas.map((e, i) => (
+        <div key={i} className="grid grid-cols-[4rem_4rem_1fr_auto] gap-2 rounded-lg bg-slate-50 p-2 ring-1 ring-slate-200 sm:grid-cols-[4rem_4rem_6rem_1fr_9rem_auto]">
+          <Input value={e.qtde} onChange={x => mudar(i, 'qtde', x.target.value)} inputMode="decimal" aria-label="Quantidade" />
+          <Input value={e.un} onChange={x => mudar(i, 'un', x.target.value)} aria-label="Unidade" />
+          <Input value={e.codigo} onChange={x => mudar(i, 'codigo', x.target.value)} placeholder="Código" className="hidden sm:block" />
+          <Input value={e.descricao} onChange={x => mudar(i, 'descricao', x.target.value)} placeholder="Equipamento" />
+          <Input value={e.patrimonio} onChange={x => mudar(i, 'patrimonio', x.target.value.toUpperCase())} placeholder="Patrimônio" className="col-span-3 sm:col-span-1" />
+          <button type="button" onClick={() => onChange(linhas.filter((_, j) => j !== i))}
+            className="flex items-center justify-center rounded-lg px-2 text-slate-400 hover:bg-red-50 hover:text-red-600" title="Tirar"><Trash2 size={15} /></button>
+        </div>
+      ))}
+      <Botao type="button" onClick={() => onChange([...linhas, linhaVazia()])}><Plus size={14} />Mais um equipamento</Botao>
+    </div>
   )
 }
