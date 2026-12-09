@@ -45,9 +45,11 @@ function Assinatura({ titulo, p, emissor }: { titulo: string; p: Assinante; emis
   )
 }
 
-export function FolhaDocumento({ tipo, numero, dados, nosso, cliente, emitidoEm, rascunho }: {
+export function FolhaDocumento({ tipo, numero, revisao, dados, nosso, cliente, emitidoEm, rascunho }: {
   tipo: TipoDocumento
   numero: number | null
+  /** A revisão (0026): alterar mantém o número e soma "rev. 1". */
+  revisao?: number | null
   dados: DadosDocumento
   nosso: Assinante
   cliente: Assinante
@@ -83,6 +85,7 @@ export function FolhaDocumento({ tipo, numero, dados, nosso, cliente, emitidoEm,
             <div className={`flex-1 border-b ${B} px-1 py-1.5`}>
               <div className="text-[10px] font-extrabold tracking-[0.14em]">COMPROVANTE</div>
               <div className="text-[11px]">{numeroDoc(numero)}</div>
+              {revisao ? <div className="text-[9.5px] font-bold">Revisão {revisao}</div> : null}
             </div>
             <div className="flex-1 px-1 py-1.5">
               <div className="text-[10px] font-extrabold tracking-[0.14em]">{m.rotuloReferencia}</div>
@@ -167,7 +170,7 @@ export function FolhaDocumento({ tipo, numero, dados, nosso, cliente, emitidoEm,
         {/* o aviso do aplicativo */}
         <div className={`border-t ${B} bg-[#f3f4f6] px-2 py-1.5 text-center text-[9.5px] leading-snug`}>
           <b>Documento gerado pelo aplicativo Roteiros — Grupo Nova Opção</b>, em contingência do Sisloc ·{' '}
-          {numeroDoc(numero)} · emitido em {dataHora(quando)} por {nosso.nome || '—'}.
+          {numeroDoc(numero, revisao)} · emitido em {dataHora(quando)} por {nosso.nome || '—'}.
           {' '}Assinaturas eletrônicas colhidas no aplicativo{cliente.assinatura ? '' : ' — falta a do cliente'}. Lançar no Sisloc quando o sistema voltar.
         </div>
       </div>

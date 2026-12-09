@@ -149,7 +149,13 @@ export function dadosDosCards(cards: Demanda[]): DadosDocumento {
   return d
 }
 
-export const numeroDoc = (n: number | null | undefined) => (n ? `APP-${String(n).padStart(6, '0')}` : 'APP-——')
+/** `APP-000123`, e `APP-000123 rev. 1` na revisão (0026): alterar não troca o número. */
+export const numeroDoc = (n: number | null | undefined, revisao?: number | null) =>
+  (n ? `APP-${String(n).padStart(6, '0')}` : 'APP-——') + (revisao ? ` rev. ${revisao}` : '')
+
+/** O número que o papel mostra: o da linhagem, com a revisão. */
+export const numeroDoDocumento = (d: { numero: number; numero_base?: number | null; revisao?: number | null }) =>
+  numeroDoc(d.numero_base ?? d.numero, d.revisao)
 
 const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro']
 export function dataPorExtenso(iso: string | Date): string {
@@ -194,6 +200,13 @@ export interface DocumentoCampo {
   lancado_no_sisloc: boolean
   lancado_em: string | null
   lancado_observacao: string | null
+  // ── 0026: a revisão. Antes dela, ausentes.
+  substitui_id?: string | null
+  origem_id?: string | null
+  numero_base?: number | null
+  revisao?: number | null
+  substituido_por_id?: string | null
+  assinaturas_retiradas?: number | null
 }
 
 export interface AssinaturaPessoa {
@@ -207,6 +220,7 @@ export interface AssinaturaPessoa {
 const supa = () => (db.modo === 'supabase' ? (db as unknown as SupabaseDb).client : null)
 
 /** A lista, SEM as imagens das assinaturas — trezentos documentos não podem pesar 20 MB. */
+const COLUNAS_0026 = ', substitui_id, origem_id, numero_base, revisao, substituido_por_id, assinaturas_retiradas'
 const COLUNAS_LISTA =
   'id, numero, tipo, demanda_id, tecnico_id, dados, nosso_nome, nosso_cargo, nosso_assinou_em, link_token, criado_por, criado_em, ' +
   'cliente_nome, cliente_cargo, cliente_assinou_em, cliente_via, lancado_no_sisloc, lancado_em, lancado_observacao'
@@ -222,7 +236,9 @@ function erroDoBanco(e: { message?: string; code?: string } | null): never {
 export async function listarDocumentos(): Promise<DocumentoCampo[]> {
   const c = supa()
   if (!c) return (await db.select<DocumentoCampo>('v_documentos_campo')).sort((a, b) => b.criado_em.localeCompare(a.criado_em))
-  const { data, error } = await c.from('v_documentos_campo').select(COLUNAS_LISTA).order('criado_em', { ascending: false }).limit(500)
+  let { data, error } = await c.from('v_documentos_campo').select(COLUNAS_LISTA + COLUNAS_0026).order('criado_em', { ascending: false }).limit(500)
+  // Sem a 0026, a view não tem as colunas da revisão: lê como antes.
+  if (error?.code === '42703') ({ data, error } = await c.from('v_documentos_campo').select(COLUNAS_LISTA).order('criado_em', { ascending: false }).limit(500))
   if (error) erroDoBanco(error)
   return (data ?? []) as unknown as DocumentoCampo[]
 }
@@ -243,8 +259,10 @@ export async function emitirDocumento(p: {
   nosso: AssinaturaPessoa
   cliente: AssinaturaPessoa | null
   usuarioId: string
+  /** Alterar (0026): o documento que esta revisão substitui. */
+  substituiId?: string | null
 }): Promise<string> {
-  const linha = {
+  const linha: Record<string, unknown> = {
     tipo: p.tipo,
     dados: p.dados,
     demanda_id: p.demandaId,
@@ -256,11 +274,16 @@ export async function emitirDocumento(p: {
     nosso_assinou_em: p.nosso.em,
     criado_por: p.usuarioId,
   }
+  if (p.substituiId) linha.substitui_id = p.substituiId
   const c = supa()
   let id: string
   if (c) {
     const { data, error } = await c.from('documentos_campo').insert(linha).select('id').single()
-    if (error) erroDoBanco(error)
+    if (error) {
+      if (error.code === '23505') throw new Error('Este documento já foi alterado: abra a revisão que vale e altere a partir dela.')
+      if (error.code === '42703' || /substitui_id/.test(error.message)) throw new Error('Para alterar documento, falta rodar a migração 0026 no Supabase.')
+      erroDoBanco(error)
+    }
     id = (data as { id: string }).id
   } else {
     // Demonstração: a view é a própria tabela.
@@ -294,9 +317,93 @@ export async function assinarNaTela(documentoId: string, a: AssinaturaPessoa, us
     registrado_por: usuarioId,
   })
   if (error) {
-    if (error.code === '23505') throw new Error('O cliente já assinou este documento.')
+    if (error.code === '23505' || error.code === '42501') throw new Error('O cliente já assinou este documento (ou ele foi alterado). Atualize a tela.')
     erroDoBanco(error)
   }
+}
+
+/** Retira a assinatura do cliente que vale (0026): fica guardada, com o motivo, e deixa de valer. */
+export async function retirarAssinatura(documentoId: string, motivo: string) {
+  const c = supa()
+  if (!c) {
+    await db.update('v_documentos_campo', documentoId, {
+      cliente_nome: null, cliente_cargo: null, cliente_documento: null, cliente_assinatura: null, cliente_assinou_em: null, cliente_via: null,
+    })
+    return
+  }
+  const { data, error } = await c.from('v_documentos_campo_assinatura_valida').select('id').eq('documento_id', documentoId).maybeSingle()
+  if (error) {
+    if (error.code === 'PGRST205' || error.code === '42P01') throw new Error('Para retirar a assinatura, falta rodar a migração 0026 no Supabase.')
+    erroDoBanco(error)
+  }
+  if (!data) throw new Error('Este documento não tem assinatura do cliente valendo.')
+  const r = await c.from('documentos_campo_assinatura_retiradas').insert({ assinatura_id: (data as { id: number }).id, motivo: motivo.trim() })
+  if (r.error) erroDoBanco(r.error)
+}
+
+// ---------------------------------------------------------------- o rascunho (0026)
+export interface Rascunho {
+  id: string
+  tipo: TipoDocumento
+  demanda_id: string | null
+  tecnico_id: string | null
+  substitui_id: string | null
+  dados: DadosDocumento
+  criado_por: string
+  criado_em: string
+  atualizado_em: string
+}
+
+const RASCUNHOS = 'documentos_campo_rascunhos'
+
+function erroDoRascunho(e: { code?: string; message?: string } | null): never {
+  if (e?.code === 'PGRST205' || e?.code === '42P01') throw new Error('Para salvar rascunho, falta rodar a migração 0026 no Supabase.')
+  throw new Error(e?.message ?? 'Erro desconhecido')
+}
+
+export async function listarRascunhos(): Promise<Rascunho[]> {
+  const c = supa()
+  if (!c) return (await db.select<Rascunho>(RASCUNHOS)).sort((a, b) => b.atualizado_em.localeCompare(a.atualizado_em))
+  const { data, error } = await c.from(RASCUNHOS).select('*').order('atualizado_em', { ascending: false }).limit(200)
+  if (error) return []
+  return (data ?? []) as Rascunho[]
+}
+
+export async function lerRascunho(id: string): Promise<Rascunho | null> {
+  const c = supa()
+  if (!c) return (await db.select<Rascunho>(RASCUNHOS, { eq: { id } }))[0] ?? null
+  const { data, error } = await c.from(RASCUNHOS).select('*').eq('id', id).maybeSingle()
+  if (error) erroDoRascunho(error)
+  return (data as Rascunho) ?? null
+}
+
+/** Cria (sem id) ou regrava (com id) o rascunho. Devolve o id. */
+export async function salvarRascunho(r: { id?: string | null; tipo: TipoDocumento; dados: DadosDocumento; demandaId: string | null; tecnicoId: string | null; substituiId: string | null }): Promise<string> {
+  const linha = {
+    tipo: r.tipo, dados: r.dados, demanda_id: r.demandaId, tecnico_id: r.tecnicoId, substitui_id: r.substituiId,
+    atualizado_em: new Date().toISOString(),
+  }
+  const c = supa()
+  if (!c) {
+    if (r.id) { await db.update(RASCUNHOS, r.id, linha); return r.id }
+    const [x] = await db.insert<{ id: string }>(RASCUNHOS, [{ ...linha, id: crypto.randomUUID(), criado_em: linha.atualizado_em }])
+    return x.id
+  }
+  if (r.id) {
+    const { error } = await c.from(RASCUNHOS).update(linha).eq('id', r.id)
+    if (error) erroDoRascunho(error)
+    return r.id
+  }
+  const { data, error } = await c.from(RASCUNHOS).insert(linha).select('id').single()
+  if (error) erroDoRascunho(error)
+  return (data as { id: string }).id
+}
+
+export async function apagarRascunho(id: string) {
+  const c = supa()
+  if (!c) { await db.remove(RASCUNHOS, id); return }
+  const { error } = await c.from(RASCUNHOS).delete().eq('id', id)
+  if (error) erroDoRascunho(error)
 }
 
 export async function marcarLancado(documentoId: string, lancado: boolean, usuarioId: string) {
@@ -318,6 +425,9 @@ export interface DocumentoPeloLink {
   nosso_assinou_em: string
   criado_em: string
   vence_em: string
+  /** 0026: a revisão, e se foi alterado (o link deixa de assinar). */
+  revisao?: number
+  substituido?: boolean
   cliente_nome: string | null
   cliente_cargo: string | null
   cliente_documento: string | null
@@ -344,8 +454,8 @@ export async function assinarPeloLink(token: string, a: Omit<AssinaturaPessoa, '
 
 export const linkDeAssinatura = (token: string) => `${window.location.origin}/assinar/${token}`
 
-export function textoDoWhatsApp(doc: { numero: number; tipo: TipoDocumento; dados: DadosDocumento; link_token: string }) {
-  return `Olá! Segue o ${MODELOS[doc.tipo].titulo.toLowerCase()} ${numeroDoc(doc.numero)} da Nova Opção` +
+export function textoDoWhatsApp(doc: { numero: number; numero_base?: number | null; revisao?: number | null; tipo: TipoDocumento; dados: DadosDocumento; link_token: string }) {
+  return `Olá! Segue o ${MODELOS[doc.tipo].titulo.toLowerCase()} ${numeroDoDocumento(doc)} da Nova Opção` +
     `${doc.dados.cliente ? ` (${doc.dados.cliente})` : ''} para sua assinatura: ${linkDeAssinatura(doc.link_token)}`
 }
 
@@ -457,5 +567,5 @@ export async function guardarAssinatura(a: AssinaturaGuardada): Promise<void> {
 }
 
 /** O nome do PDF. Sem acento: com "ç" ou "ã" o navegador descarta o nome e salva como "download". */
-export const nomeDoArquivo = (doc: { numero: number | null; tipo: TipoDocumento; dados: DadosDocumento }) =>
-  `${numeroDoc(doc.numero)} ${MODELOS[doc.tipo].rotulo} ${doc.dados.cliente}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 90) + '.pdf'
+export const nomeDoArquivo = (doc: { numero: number | null; numero_base?: number | null; revisao?: number | null; tipo: TipoDocumento; dados: DadosDocumento }) =>
+  `${numeroDoc(doc.numero_base ?? doc.numero, doc.revisao)} ${MODELOS[doc.tipo].rotulo} ${doc.dados.cliente}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 90) + '.pdf'

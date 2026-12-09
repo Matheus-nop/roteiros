@@ -30,7 +30,7 @@ export function AssinarPorLink({ token }: { token: string }) {
 
   const vencido = doc && !doc.cliente_assinou_em && new Date(doc.vence_em) < new Date()
   const folha = doc && (
-    <FolhaDocumento tipo={doc.tipo} numero={doc.numero} dados={doc.dados} emitidoEm={doc.criado_em}
+    <FolhaDocumento tipo={doc.tipo} numero={doc.numero} revisao={doc.revisao} dados={doc.dados} emitidoEm={doc.criado_em}
       nosso={{ nome: doc.nosso_nome, cargo: doc.nosso_cargo, documento: doc.nosso_documento, assinatura: doc.nossa_assinatura, em: doc.nosso_assinou_em }}
       cliente={{ nome: doc.cliente_nome, cargo: doc.cliente_cargo, documento: doc.cliente_documento, assinatura: doc.cliente_assinatura, em: doc.cliente_assinou_em }} />
   )
@@ -51,7 +51,7 @@ export function AssinarPorLink({ token }: { token: string }) {
         ) : (
           <>
             <h1 className="text-lg font-bold text-slate-900">{MODELOS[doc.tipo].titulo.toLowerCase().replace(/^./, c => c.toUpperCase())}</h1>
-            <p className="text-[13px] text-slate-500">{numeroDoc(doc.numero)} · Nova Opção · emitido em {dataHora(doc.criado_em)} por {doc.nosso_nome}</p>
+            <p className="text-[13px] text-slate-500">{numeroDoc(doc.numero, doc.revisao)} · Nova Opção · emitido em {dataHora(doc.criado_em)} por {doc.nosso_nome}</p>
 
             <div className="mt-3"><FolhaNaTela>{folha}</FolhaNaTela></div>
 
@@ -64,6 +64,10 @@ export function AssinarPorLink({ token }: { token: string }) {
                   {folha && <BotoesPdf folha={folha} nome={nomeDoArquivo(doc)} chave={doc.cliente_assinou_em} />}
                   <Botao onClick={() => folha && imprimir(folha)}><Printer size={14} />Imprimir</Botao>
                 </div>
+              </div>
+            ) : doc.substituido ? (
+              <div className="mt-4 rounded-xl bg-amber-50 p-4 text-center text-[13px] text-amber-900 ring-1 ring-amber-200">
+                Este documento foi alterado pela Nova Opção e não vale mais. Peça o link da versão nova.
               </div>
             ) : vencido ? (
               <div className="mt-4 rounded-xl bg-amber-50 p-4 text-center text-[13px] text-amber-900 ring-1 ring-amber-200">

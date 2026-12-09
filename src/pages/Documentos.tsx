@@ -8,7 +8,7 @@
 // Duas assinaturas: a nossa, de quem emite, sempre na tela; a do cliente, na
 // tela na hora ou pelo link, que ele abre no celular sem login. Assinado, não
 // se edita — errou, faz outro.
-import { AlertTriangle, ArrowLeft, Building2, CheckCircle2, Copy, FilePlus2, FileSignature, Link2, MessageCircle, Plus, Printer, RefreshCw, Trash2, Undo2 } from 'lucide-react'
+import { Eraser, PencilLine, Save, AlertTriangle, ArrowLeft, Building2, CheckCircle2, Copy, FilePlus2, FileSignature, Link2, MessageCircle, Plus, Printer, RefreshCw, Trash2, Undo2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuth'
@@ -22,63 +22,125 @@ import { Botao, Campo, Carregando, Input, Textarea, Vazio, cx } from '../compone
 import { PAPEL_LABEL } from '../lib/status'
 import {
   MODELOS, TIPOS_DOCUMENTO, aplicarClienteCrm, assinarNaTela, clientesDoCrm, formatarDocumento, guardarAssinatura,
-  lerAssinaturaGuardada, nomeDoArquivo, type AssinaturaGuardada, dadosDosCards, dadosVazios, dataHora, emitirDocumento, linhaVazia,
+  lerAssinaturaGuardada, nomeDoArquivo, type AssinaturaGuardada, apagarRascunho, lerRascunho, listarRascunhos,
+  numeroDoDocumento, retirarAssinatura, salvarRascunho, type Rascunho, dadosDosCards, dadosVazios, dataHora, emitirDocumento, linhaVazia,
   linkDeAssinatura, listarDocumentos, lerDocumento, marcarLancado, numeroDoc, textoDoWhatsApp, tipoDoCard,
   type AssinaturaPessoa, type ClienteCrm, type DadosDocumento, type DocumentoCampo, type TipoDocumento,
 } from '../lib/documentos'
 import type { Demanda } from '../lib/types'
 
-type Situacao = 'todos' | 'aguardando' | 'assinados' | 'a_lancar'
+type Situacao = 'todos' | 'aguardando' | 'assinados' | 'a_lancar' | 'substituidos'
 
 export function Documentos() {
   const [busca] = useSearchParams()
   const nav = useNavigate()
   const ver = busca.get('ver')
   const novo = busca.get('novo') === '1'
+  const alterar = busca.get('alterar')
+  const rascunho = busca.get('rascunho')
   const [lista, setLista] = useState<DocumentoCampo[] | null>(null)
+  const [rascunhos, setRascunhos] = useState<Rascunho[]>([])
   const [falha, setFalha] = useState<string | null>(null)
 
   const carregar = useCallback(async () => {
     try { setLista(await listarDocumentos()); setFalha(null) }
     catch (e) { setFalha(e instanceof Error ? e.message : String(e)) }
+    setRascunhos(await listarRascunhos())
   }, [])
   useEffect(() => { carregar() }, [carregar])
   // O cliente assina pelo link no celular dele: a lista confere sozinha.
   useEffect(() => { const t = setInterval(carregar, 20000); return () => clearInterval(t) }, [carregar])
 
-  if (novo) return <NovoDocumento lista={lista ?? []} onSalvo={id => { carregar(); nav(`/documentos?ver=${id}`, { replace: true }) }} />
+  const salvo = (id: string) => { carregar(); nav(`/documentos?ver=${id}`, { replace: true }) }
+  if (novo) return <NovoDocumento lista={lista ?? []} onSalvo={salvo} onRascunho={carregar} />
+  if (alterar || rascunho) return <EditorCarregado alterar={alterar} rascunho={rascunho} lista={lista ?? []} onSalvo={salvo} onRascunho={carregar} />
   if (ver) return <DocumentoAberto id={ver} onMudou={carregar} />
-  return <Lista lista={lista} falha={falha} onAtualizar={carregar} />
+  return <Lista lista={lista} rascunhos={rascunhos} falha={falha} onAtualizar={carregar} />
+}
+
+// ---------------------------------------------------------------- abrir para alterar, ou continuar o rascunho
+interface Inicial {
+  tipo: TipoDocumento
+  dados: DadosDocumento
+  demandaId: string | null
+  tecnicoId: string | null
+  /** Alterar (0026): o documento que a revisão substitui. */
+  substitui: { id: string; rotulo: string } | null
+  rascunhoId: string | null
+}
+
+function EditorCarregado({ alterar, rascunho, lista, onSalvo, onRascunho }: {
+  alterar: string | null; rascunho: string | null; lista: DocumentoCampo[]; onSalvo(id: string): void; onRascunho(): void
+}) {
+  const [inicial, setInicial] = useState<Inicial | null | undefined>(undefined)
+  const [falha, setFalha] = useState<string | null>(null)
+  useEffect(() => {
+    let vivo = true
+    ;(async () => {
+      try {
+        if (rascunho) {
+          const r = await lerRascunho(rascunho)
+          if (!vivo) return
+          if (!r) { setInicial(null); return }
+          const sub = r.substitui_id ? await lerDocumento(r.substitui_id) : null
+          setInicial({ tipo: r.tipo, dados: r.dados, demandaId: r.demanda_id, tecnicoId: r.tecnico_id,
+            substitui: sub ? { id: sub.id, rotulo: numeroDoDocumento(sub) } : null, rascunhoId: r.id })
+        } else if (alterar) {
+          const d = await lerDocumento(alterar)
+          if (!vivo) return
+          if (!d) { setInicial(null); return }
+          if (d.substituido_por_id) { setFalha('Este documento já foi alterado: abra a revisão que vale e altere a partir dela.'); setInicial(null); return }
+          setInicial({ tipo: d.tipo, dados: d.dados, demandaId: d.demanda_id, tecnicoId: d.tecnico_id,
+            substitui: { id: d.id, rotulo: numeroDoDocumento(d) }, rascunhoId: null })
+        }
+      } catch (e) { if (vivo) { setFalha(e instanceof Error ? e.message : String(e)); setInicial(null) } }
+    })()
+    return () => { vivo = false }
+  }, [alterar, rascunho])
+  if (inicial === undefined) return <Carregando />
+  if (inicial === null) return <div className="mx-auto max-w-lg px-4 py-8"><Vazio titulo={falha ?? 'Não encontrado'} texto="Volte à lista de documentos." /></div>
+  return <NovoDocumento key={alterar ?? rascunho ?? ''} lista={lista} inicial={inicial} onSalvo={onSalvo} onRascunho={onRascunho} />
 }
 
 // ---------------------------------------------------------------- lista
-function Lista({ lista, falha, onAtualizar }: { lista: DocumentoCampo[] | null; falha: string | null; onAtualizar(): void }) {
+function Lista({ lista, rascunhos, falha, onAtualizar }: { lista: DocumentoCampo[] | null; rascunhos: Rascunho[]; falha: string | null; onAtualizar(): void }) {
   const nav = useNavigate()
+  const { tecnicoPorId } = useData()
+  const { toast, erro } = useToast()
   const [situacao, setSituacao] = useState<Situacao>('todos')
   const [termo, setTermo] = useState('')
 
   const conta = useMemo(() => {
-    const l = lista ?? []
+    // O substituído por uma revisão (0026) sai das contas: vale a revisão.
+    const l = (lista ?? []).filter(d => !d.substituido_por_id)
     return {
       todos: l.length,
       aguardando: l.filter(d => !d.cliente_assinou_em).length,
       assinados: l.filter(d => d.cliente_assinou_em).length,
       a_lancar: l.filter(d => d.cliente_assinou_em && !d.lancado_no_sisloc).length,
+      substituidos: (lista ?? []).filter(d => d.substituido_por_id).length,
     }
   }, [lista])
 
   const filtrados = useMemo(() => {
     const t = termo.trim().toUpperCase()
     return (lista ?? []).filter(d =>
-      (situacao === 'todos'
+      (situacao === 'substituidos' ? !!d.substituido_por_id : !d.substituido_por_id)
+      && (situacao === 'todos' || situacao === 'substituidos'
         || (situacao === 'aguardando' && !d.cliente_assinou_em)
         || (situacao === 'assinados' && d.cliente_assinou_em)
         || (situacao === 'a_lancar' && d.cliente_assinou_em && !d.lancado_no_sisloc))
-      && (!t || [numeroDoc(d.numero), d.dados.cliente, d.dados.referencia, d.nosso_nome, d.cliente_nome,
+      && (!t || [numeroDoDocumento(d), d.dados.cliente, d.dados.referencia, d.nosso_nome, d.cliente_nome,
         ...d.dados.equipamentos.map(e => `${e.descricao} ${e.patrimonio}`)].some(x => (x ?? '').toUpperCase().includes(t))))
   }, [lista, situacao, termo])
 
   const chips: [Situacao, string][] = [['todos', 'Todos'], ['aguardando', 'Esperando o cliente'], ['assinados', 'Assinados'], ['a_lancar', 'A lançar no Sisloc']]
+  if (conta.substituidos) chips.push(['substituidos', 'Substituídos (alterados)'])
+
+  const excluirRascunho = async (r: Rascunho) => {
+    if (!window.confirm(`Excluir o rascunho de ${r.dados.cliente || 'cliente sem nome'}? Rascunho não tem assinatura, e some de vez.`)) return
+    try { await apagarRascunho(r.id); toast('Rascunho excluído.'); onAtualizar() } catch (e) { erro(e) }
+  }
 
   return (
     <div className="mx-auto max-w-5xl px-3 pb-16 pt-4 sm:px-4">
@@ -97,6 +159,28 @@ function Lista({ lista, falha, onAtualizar }: { lista: DocumentoCampo[] | null; 
       </div>
 
       {falha && <p className="mt-4 rounded-lg bg-red-50 px-4 py-3 text-[13px] text-red-800 ring-1 ring-red-200">{falha}</p>}
+
+      {/* Rascunhos (0026): começado no PC, terminado no celular — ainda sem assinatura. */}
+      {rascunhos.length > 0 && (
+        <section className="mt-4 rounded-xl bg-white p-3 shadow-sm ring-1 ring-amber-200">
+          <h2 className="mb-2 flex items-center gap-1.5 text-[12px] font-bold uppercase tracking-wider text-amber-800"><Save size={13} />Rascunhos · {rascunhos.length}</h2>
+          <ul className="divide-y divide-slate-100">
+            {rascunhos.map(r => (
+              <li key={r.id} className="flex flex-wrap items-center gap-2 py-2">
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-[13.5px] font-semibold text-slate-800">{r.dados.cliente || 'Sem cliente'}</div>
+                  <div className="truncate text-[11.5px] text-slate-500">
+                    {MODELOS[r.tipo].rotulo}{r.substitui_id ? ' · alteração' : ''}
+                    {r.tecnico_id ? ` · para ${tecnicoPorId(r.tecnico_id)?.nome ?? 'técnico'}` : ''} · salvo {dataHora(r.atualizado_em)}
+                  </div>
+                </div>
+                <Botao variante="primario" onClick={() => nav(`/documentos?rascunho=${r.id}`)}><PencilLine size={14} />Continuar</Botao>
+                <Botao variante="perigo" onClick={() => excluirRascunho(r)}><Trash2 size={14} />Excluir</Botao>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <div className="mt-4 flex flex-wrap items-center gap-2">
         {chips.map(([k, r]) => (
@@ -118,7 +202,7 @@ function Lista({ lista, falha, onAtualizar }: { lista: DocumentoCampo[] | null; 
               <button onClick={() => nav(`/documentos?ver=${d.id}`)}
                 className="w-full rounded-xl bg-white px-4 py-3 text-left shadow-sm ring-1 ring-slate-200 transition hover:ring-brand-300">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span className="font-mono text-[12.5px] font-bold text-brand-700">{numeroDoc(d.numero)}</span>
+                  <span className="font-mono text-[12.5px] font-bold text-brand-700">{numeroDoDocumento(d)}</span>
                   <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-slate-600">{MODELOS[d.tipo].rotulo}</span>
                   <Situacao d={d} />
                   <span className="ml-auto text-[11.5px] text-slate-400">{dataHora(d.criado_em)}</span>
@@ -139,26 +223,33 @@ function Lista({ lista, falha, onAtualizar }: { lista: DocumentoCampo[] | null; 
 }
 
 function Situacao({ d }: { d: DocumentoCampo }) {
+  if (d.substituido_por_id) return <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-500 ring-1 ring-slate-200">Substituído (alterado)</span>
   if (!d.cliente_assinou_em) return <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-800 ring-1 ring-amber-200">Esperando o cliente</span>
   if (d.lancado_no_sisloc) return <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600 ring-1 ring-slate-200">Lançado no Sisloc</span>
   return <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-800 ring-1 ring-emerald-200">Assinado{d.cliente_via === 'link' ? ' pelo link' : ''}</span>
 }
 
 // ---------------------------------------------------------------- novo documento
-function NovoDocumento({ lista, onSalvo }: { lista: DocumentoCampo[]; onSalvo(id: string): void }) {
+function NovoDocumento({ lista, onSalvo, onRascunho, inicial }: { lista: DocumentoCampo[]; onSalvo(id: string): void; onRascunho(): void; inicial?: Inicial }) {
   const nav = useNavigate()
   const local = useLocation()
   const { usuario } = useAuth()
-  const { tecnicoPorId } = useData()
+  const { tecnicoPorId, tecnicos } = useData()
   const { toast, erro } = useToast()
 
   // Os cards vêm do Meu roteiro pelo estado da navegação.
   const cards = ((local.state as { cards?: Demanda[] } | null)?.cards ?? []) as Demanda[]
-  const tecnicoId = usuario?.perfil.papel === 'TECNICO' ? usuario.perfil.tecnico_id : (cards[0]?.tecnico_id ?? null)
-  const tecnico = tecnicoPorId(usuario?.perfil.papel === 'TECNICO' ? usuario.perfil.tecnico_id : null)
+  const souTecnico = usuario?.perfil.papel === 'TECNICO'
+  // O técnico que vai terminar no celular (o escritório escolhe; o técnico é ele mesmo).
+  const [tecnicoDestino, setTecnicoDestino] = useState<string>(() => inicial?.tecnicoId ?? cards[0]?.tecnico_id ?? '')
+  const tecnicoId = souTecnico ? usuario!.perfil.tecnico_id : (tecnicoDestino || null)
+  const tecnico = tecnicoPorId(souTecnico ? usuario!.perfil.tecnico_id : null)
+  const demandaId = inicial?.demandaId ?? cards[0]?.id ?? null
+  const [rascunhoId, setRascunhoId] = useState<string | null>(inicial?.rascunhoId ?? null)
+  const [salvandoRascunho, setSalvandoRascunho] = useState(false)
 
-  const [tipo, setTipo] = useState<TipoDocumento>(() => cards.length ? tipoDoCard(cards[0].tipo) : 'ENTREGA_LOCACAO')
-  const [dados, setDados] = useState<DadosDocumento>(() => cards.length ? dadosDosCards(cards) : dadosVazios())
+  const [tipo, setTipo] = useState<TipoDocumento>(() => inicial?.tipo ?? (cards.length ? tipoDoCard(cards[0].tipo) : 'ENTREGA_LOCACAO'))
+  const [dados, setDados] = useState<DadosDocumento>(() => inicial ? { ...dadosVazios(), ...inicial.dados } : cards.length ? dadosDosCards(cards) : dadosVazios())
   const [nosso, setNosso] = useState({
     nome: tecnico?.nome ?? usuario?.perfil.nome ?? '',
     cargo: usuario?.perfil.papel === 'TECNICO' ? 'Técnico' : (usuario?.perfil.papel ? PAPEL_LABEL[usuario.perfil.papel] : ''),
@@ -253,9 +344,11 @@ function NovoDocumento({ lista, onSalvo }: { lista: DocumentoCampo[]; onSalvo(id
       const pessoaCliente: AssinaturaPessoa | null = modoCliente === 'tela'
         ? { ...cliente, assinatura: clienteAss.png!, em: clienteAss.em! } : null
       const id = await emitirDocumento({
-        tipo, dados: limpos, demandaId: cards[0]?.id ?? null, tecnicoId: tecnicoId ?? null,
-        nosso: pessoaNossa, cliente: pessoaCliente, usuarioId: usuario.id,
+        tipo, dados: limpos, demandaId, tecnicoId: tecnicoId ?? null,
+        nosso: pessoaNossa, cliente: pessoaCliente, usuarioId: usuario.id, substituiId: inicial?.substitui?.id ?? null,
       })
+      // O rascunho virou documento: some da lista.
+      if (rascunhoId) await apagarRascunho(rascunhoId).catch(() => {})
       // Guardar não pode derrubar o documento, que já está salvo: vira aviso.
       const mudou = !guardada || guardada.assinatura !== nossaPng || guardada.nome !== nosso.nome
         || (guardada.cargo ?? '') !== nosso.cargo || (guardada.documento ?? '') !== nosso.documento
@@ -265,6 +358,19 @@ function NovoDocumento({ lista, onSalvo }: { lista: DocumentoCampo[]; onSalvo(id
       toast(modoCliente === 'tela' ? 'Documento salvo e assinado.' : 'Documento salvo. Agora mande o link ao cliente.')
       onSalvo(id)
     } catch (e) { erro(e) } finally { setSalvando(false) }
+  }
+
+  // Pré-salvar: começa no PC, termina no celular. Sem assinatura — ela é do fim.
+  const salvarComoRascunho = async () => {
+    setSalvandoRascunho(true)
+    try {
+      const id = await salvarRascunho({ id: rascunhoId, tipo, dados, demandaId, tecnicoId: tecnicoId ?? null, substituiId: inicial?.substitui?.id ?? null })
+      setRascunhoId(id)
+      onRascunho()
+      toast(tecnicoId && !souTecnico
+        ? `Rascunho salvo. ${tecnicoPorId(tecnicoId)?.nome ?? 'O técnico'} acha em Documentos › Rascunhos, no celular.`
+        : 'Rascunho salvo. Continue em Documentos › Rascunhos, de qualquer aparelho.')
+    } catch (e) { erro(e) } finally { setSalvandoRascunho(false) }
   }
 
   const [vendoPrevia, setVendoPrevia] = useState(false)
@@ -277,8 +383,27 @@ function NovoDocumento({ lista, onSalvo }: { lista: DocumentoCampo[]; onSalvo(id
   return (
     <div className="mx-auto max-w-3xl px-3 pb-32 pt-3 sm:px-4">
       <button onClick={() => nav(-1)} className="toque inline-flex items-center gap-1.5 text-[13px] font-semibold text-slate-500 hover:text-slate-800"><ArrowLeft size={15} />Voltar</button>
-      <h1 className="mt-1 text-xl font-bold text-slate-900">Novo documento</h1>
+      <h1 className="mt-1 text-xl font-bold text-slate-900">
+        {inicial?.substitui ? `Alterar ${inicial.substitui.rotulo}` : rascunhoId ? 'Continuar o rascunho' : 'Novo documento'}
+      </h1>
       {cards.length > 0 && <p className="text-[12.5px] text-slate-500">Preenchido a partir do card do roteiro — confira e complete.</p>}
+      {inicial?.substitui && (
+        <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2.5 text-[12.5px] text-amber-900 ring-1 ring-amber-200">
+          Ao salvar, sai a <b>revisão nova, com o mesmo número</b>, e a {inicial.substitui.rotulo} fica marcada como substituída —
+          não se apaga. O texto mudou: <b>o cliente assina de novo</b> (na tela ou pelo link novo).
+        </p>
+      )}
+      {!souTecnico && (
+        <div className="mt-3 rounded-xl bg-white p-3 shadow-sm ring-1 ring-slate-200">
+          <Campo rotulo="Quem termina no celular (opcional)">
+            <select value={tecnicoDestino} onChange={e => setTecnicoDestino(e.target.value)} className="campo">
+              <option value="">Ninguém — fica comigo e com o escritório</option>
+              {tecnicos.filter(t => t.ativo || t.id === tecnicoDestino).map(t => <option key={t.id} value={t.id}>{t.nome}</option>)}
+            </select>
+          </Campo>
+          <p className="mt-1 text-[11.5px] text-slate-500">Escolha o técnico e use <b>Salvar rascunho</b>: ele abre no celular, colhe a assinatura do cliente e fecha.</p>
+        </div>
+      )}
 
       <Bloco titulo="1. Qual documento">
         <div className="grid grid-cols-2 gap-2">
@@ -450,6 +575,9 @@ function NovoDocumento({ lista, onSalvo }: { lista: DocumentoCampo[]; onSalvo(id
         <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-2">
           <span title={falta.join(', ')} className="min-w-0 flex-1 truncate text-[12px] text-slate-500">{falta.length ? `Falta ${falta.join(', ')}.` : 'Pronto para salvar.'}</span>
           <Botao type="button" onClick={() => setVendoPrevia(v => !v)}><Printer size={14} />{vendoPrevia ? 'Fechar a prévia' : 'Pré-visualizar'}</Botao>
+          <Botao type="button" disabled={salvandoRascunho || !dados.cliente.trim()} onClick={salvarComoRascunho} title="Guarda sem assinatura, para terminar depois — em outro aparelho, ou com o técnico">
+            <Save size={14} />{salvandoRascunho ? 'Salvando…' : 'Salvar rascunho'}
+          </Botao>
           <Botao type="button" variante="sucesso" disabled={!!falta.length || salvando} onClick={salvar}>
             <CheckCircle2 size={15} />{salvando ? 'Salvando…' : modoCliente === 'tela' ? 'Salvar assinado' : 'Salvar e gerar o link'}
           </Botao>
@@ -476,6 +604,8 @@ function DocumentoAberto({ id, onMudou }: { id: string; onMudou(): void }) {
   const { imprimir } = usePrint()
   const [doc, setDoc] = useState<DocumentoCampo | null | undefined>(undefined)
   const [assinando, setAssinando] = useState(false)
+  const [retirando, setRetirando] = useState(false)
+  const [motivo, setMotivo] = useState('')
 
   const carregar = useCallback(async () => {
     try { setDoc(await lerDocumento(id)) } catch (e) { erro(e); setDoc(null) }
@@ -495,10 +625,21 @@ function DocumentoAberto({ id, onMudou }: { id: string; onMudou(): void }) {
   const escritorio = papel === 'ADMIN' || papel === 'PCM' || papel === 'COMERCIAL' || papel === 'EXPEDICAO'
   const link = linkDeAssinatura(doc.link_token)
   const folha = (
-    <FolhaDocumento tipo={doc.tipo} numero={doc.numero} dados={doc.dados} emitidoEm={doc.criado_em}
+    <FolhaDocumento tipo={doc.tipo} numero={doc.numero_base ?? doc.numero} revisao={doc.revisao} dados={doc.dados} emitidoEm={doc.criado_em}
       nosso={{ nome: doc.nosso_nome, cargo: doc.nosso_cargo, documento: doc.nosso_documento, assinatura: doc.nossa_assinatura, em: doc.nosso_assinou_em }}
       cliente={{ nome: doc.cliente_nome, cargo: doc.cliente_cargo, documento: doc.cliente_documento, assinatura: doc.cliente_assinatura, em: doc.cliente_assinou_em }} />
   )
+  // Substituído por uma revisão (0026): só se lê, imprime e gera o PDF.
+  const vivo = !doc.substituido_por_id
+
+  const retirar = async () => {
+    if (!motivo.trim()) return
+    try {
+      await retirarAssinatura(doc.id, motivo)
+      toast('Assinatura retirada. Colha de novo — na tela ou pelo link.')
+      setRetirando(false); setMotivo(''); carregar(); onMudou()
+    } catch (e) { erro(e) }
+  }
 
   const lancar = async (sim: boolean) => {
     try { await marcarLancado(doc.id, sim, usuario!.id); toast(sim ? 'Marcado como lançado no Sisloc.' : 'Desfeito.'); carregar(); onMudou() } catch (e) { erro(e) }
@@ -508,15 +649,15 @@ function DocumentoAberto({ id, onMudou }: { id: string; onMudou(): void }) {
     <div className="mx-auto max-w-5xl px-3 pb-16 pt-3 sm:px-4">
       <button onClick={() => nav('/documentos')} className="toque inline-flex items-center gap-1.5 text-[13px] font-semibold text-slate-500 hover:text-slate-800"><ArrowLeft size={15} />Documentos</button>
       <div className="mt-1 flex flex-wrap items-center gap-2">
-        <h1 className="text-xl font-bold text-slate-900">{numeroDoc(doc.numero)} · {MODELOS[doc.tipo].rotulo}</h1>
+        <h1 className="text-xl font-bold text-slate-900">{numeroDoDocumento(doc)} · {MODELOS[doc.tipo].rotulo}</h1>
         <Situacao d={doc} />
       </div>
 
       <div className="mt-3 flex flex-wrap gap-2 print:hidden">
         <BotoesPdf folha={folha} nome={nomeDoArquivo(doc)} chave={doc.cliente_assinou_em ?? 'sem'}
-          texto={`${MODELOS[doc.tipo].titulo} ${numeroDoc(doc.numero)} — Nova Opção`} />
+          texto={`${MODELOS[doc.tipo].titulo} ${numeroDoDocumento(doc)} — Nova Opção`} />
         <Botao onClick={() => imprimir(folha)}><Printer size={14} />Imprimir</Botao>
-        {!doc.cliente_assinou_em && (
+        {vivo && !doc.cliente_assinou_em && (
           <>
             <Botao onClick={() => setAssinando(true)}><FileSignature size={14} />Cliente assina na tela</Botao>
             <Botao onClick={async () => { try { await navigator.clipboard.writeText(link); toast('Link copiado.') } catch { window.prompt('Copie o link:', link) } }}><Copy size={14} />Copiar link</Botao>
@@ -526,13 +667,48 @@ function DocumentoAberto({ id, onMudou }: { id: string; onMudou(): void }) {
             </a>
           </>
         )}
-        {escritorio && doc.cliente_assinou_em && (doc.lancado_no_sisloc
+        {vivo && <Botao onClick={() => nav(`/documentos?alterar=${doc.id}`)}><PencilLine size={14} />Alterar documento</Botao>}
+        {vivo && doc.cliente_assinou_em && (
+          <Botao variante="perigo" onClick={() => setRetirando(r => !r)}><Eraser size={14} />Retirar assinatura do cliente</Botao>
+        )}
+        {vivo && escritorio && doc.cliente_assinou_em && (doc.lancado_no_sisloc
           ? <Botao onClick={() => lancar(false)}><Undo2 size={14} />Desfazer “lançado no Sisloc”</Botao>
           : <Botao variante="sucesso" onClick={() => lancar(true)}><CheckCircle2 size={14} />Marcar lançado no Sisloc</Botao>)}
         <Botao onClick={() => nav('/documentos?novo=1', { state: { cards: [] } })}><Plus size={14} />Outro documento</Botao>
       </div>
 
-      {!doc.cliente_assinou_em && (
+      {!vivo && (
+        <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg bg-slate-100 px-3 py-2.5 text-[12.5px] text-slate-700 ring-1 ring-slate-200">
+          <span className="flex-1">Este documento foi <b>alterado</b>: vale a revisão nova. Ele fica guardado como estava, mas não aceita mais assinatura.</span>
+          <Botao variante="primario" onClick={() => nav(`/documentos?ver=${doc.substituido_por_id}`)}>Abrir a revisão que vale</Botao>
+        </div>
+      )}
+      {doc.substitui_id && (
+        <p className="mt-3 text-[12px] text-slate-500">
+          Esta é a revisão {doc.revisao}. <button onClick={() => nav(`/documentos?ver=${doc.substitui_id}`)} className="font-semibold text-brand-700 hover:underline">Ver a versão anterior</button>
+        </p>
+      )}
+      {!!doc.assinaturas_retiradas && (
+        <p className="mt-2 text-[12px] text-slate-500">{doc.assinaturas_retiradas} assinatura(s) do cliente retirada(s) neste documento — ficam guardadas, com o motivo.</p>
+      )}
+      {retirando && (
+        <section className="mt-3 rounded-xl bg-white p-3.5 shadow-sm ring-1 ring-red-200">
+          <h2 className="text-[12px] font-bold uppercase tracking-wider text-red-700">Retirar a assinatura do cliente</h2>
+          <p className="mt-1 text-[12.5px] text-slate-600">
+            A assinatura de {doc.cliente_nome} deixa de valer e o documento volta a esperar o cliente — na tela ou pelo mesmo link.
+            Ela não se apaga: fica guardada com o motivo. Se o que mudou foi o texto do documento, use <b>Alterar documento</b>.
+          </p>
+          <Campo rotulo="Motivo *" className="mt-2">
+            <Input value={motivo} onChange={e => setMotivo(e.target.value)} maxLength={300} placeholder="Assinou a pessoa errada, assinatura ilegível…" />
+          </Campo>
+          <div className="mt-2 flex justify-end gap-2">
+            <Botao onClick={() => { setRetirando(false); setMotivo('') }}>Cancelar</Botao>
+            <Botao variante="perigo" disabled={!motivo.trim()} onClick={retirar}><Eraser size={14} />Retirar a assinatura</Botao>
+          </div>
+        </section>
+      )}
+
+      {vivo && !doc.cliente_assinou_em && (
         <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2.5 text-[12.5px] text-amber-900 ring-1 ring-amber-200">
           Falta a assinatura do cliente. Mande o link (<span className="break-all font-mono">{link}</span>) ou colha na tela. Esta página
           confere sozinha e mostra quando ele assinar.
