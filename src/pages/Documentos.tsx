@@ -8,7 +8,7 @@
 // Duas assinaturas: a nossa, de quem emite, sempre na tela; a do cliente, na
 // tela na hora ou pelo link, que ele abre no celular sem login. Assinado, não
 // se edita — errou, faz outro.
-import { ArrowLeft, CheckCircle2, Copy, FilePlus2, FileSignature, Link2, MessageCircle, Plus, Printer, RefreshCw, Trash2, Undo2 } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, Building2, CheckCircle2, Copy, FilePlus2, FileSignature, Link2, MessageCircle, Plus, Printer, RefreshCw, Trash2, Undo2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuth'
@@ -16,13 +16,15 @@ import { useData } from '../hooks/useData'
 import { useToast } from '../hooks/useToast'
 import { usePrint } from '../components/Print'
 import { AssinaturaPad } from '../components/AssinaturaPad'
-import { FolhaDocumento } from '../components/FolhaDocumento'
+import { BotoesPdf } from '../components/BotoesPdf'
+import { FolhaDocumento, FolhaNaTela } from '../components/FolhaDocumento'
 import { Botao, Campo, Carregando, Input, Textarea, Vazio, cx } from '../components/ui'
 import { PAPEL_LABEL } from '../lib/status'
 import {
-  MODELOS, TIPOS_DOCUMENTO, assinarNaTela, dadosDosCards, dadosVazios, dataHora, emitirDocumento, linhaVazia,
+  MODELOS, TIPOS_DOCUMENTO, aplicarClienteCrm, assinarNaTela, clientesDoCrm, formatarDocumento, guardarAssinatura,
+  lerAssinaturaGuardada, nomeDoArquivo, type AssinaturaGuardada, dadosDosCards, dadosVazios, dataHora, emitirDocumento, linhaVazia,
   linkDeAssinatura, listarDocumentos, lerDocumento, marcarLancado, numeroDoc, textoDoWhatsApp, tipoDoCard,
-  type AssinaturaPessoa, type DadosDocumento, type DocumentoCampo, type TipoDocumento,
+  type AssinaturaPessoa, type ClienteCrm, type DadosDocumento, type DocumentoCampo, type TipoDocumento,
 } from '../lib/documentos'
 import type { Demanda } from '../lib/types'
 
@@ -149,7 +151,6 @@ function NovoDocumento({ lista, onSalvo }: { lista: DocumentoCampo[]; onSalvo(id
   const { usuario } = useAuth()
   const { tecnicoPorId } = useData()
   const { toast, erro } = useToast()
-  const { imprimir } = usePrint()
 
   // Os cards vêm do Meu roteiro pelo estado da navegação.
   const cards = ((local.state as { cards?: Demanda[] } | null)?.cards ?? []) as Demanda[]
@@ -164,10 +165,63 @@ function NovoDocumento({ lista, onSalvo }: { lista: DocumentoCampo[]; onSalvo(id
     documento: '',
   })
   const [nossaAss, setNossaAss] = useState<{ png: string | null; em: string | null }>({ png: null, em: null })
+  // A nossa assinatura guardada (0025): assina uma vez, os próximos já saem assinados.
+  const [guardada, setGuardada] = useState<AssinaturaGuardada | null>(null)
+  const [usarGuardada, setUsarGuardada] = useState(false)
+  const [guardar, setGuardar] = useState(true)
+  useEffect(() => {
+    if (!usuario) return
+    let vivo = true
+    lerAssinaturaGuardada(usuario.id).then(g => {
+      if (!vivo || !g) return
+      setGuardada(g)
+      setUsarGuardada(true)
+      setNosso(n => ({ nome: g.nome || n.nome, cargo: g.cargo || n.cargo, documento: g.documento || n.documento }))
+    })
+    return () => { vivo = false }
+  }, [usuario])
+  const nossaPng = usarGuardada ? guardada?.assinatura ?? null : nossaAss.png
   const [modoCliente, setModoCliente] = useState<'tela' | 'link'>('tela')
   const [cliente, setCliente] = useState({ nome: '', cargo: '', documento: '' })
   const [clienteAss, setClienteAss] = useState<{ png: string | null; em: string | null }>({ png: null, em: null })
   const [salvando, setSalvando] = useState(false)
+
+  // ---- o cliente do CRM (0024): o do card se acha sozinho; o resto, pela busca
+  const [doCrm, setDoCrm] = useState<ClienteCrm | null>(null)
+  const [achados, setAchados] = useState<ClienteCrm[]>([])
+  const [buscandoCrm, setBuscandoCrm] = useState(false)
+  const [mostrarAchados, setMostrarAchados] = useState(false)
+  const clienteDoCard = cards[0]?.cliente_id ?? null
+  useEffect(() => {
+    let vivo = true
+    const nome = cards[0]?.cliente_nome ?? ''
+    ;(async () => {
+      let r = clienteDoCard ? await clientesDoCrm({ clienteId: clienteDoCard }) : []
+      if (!r.length && nome.trim().length >= 3) {
+        r = (await clientesDoCrm({ busca: nome })).filter(c => [c.nome, c.razao_social].some(x => (x ?? '').trim().toUpperCase() === nome.trim().toUpperCase()))
+      }
+      if (vivo && r.length === 1) { setDoCrm(r[0]); setDados(d => aplicarClienteCrm(d, r[0])) }
+    })()
+    return () => { vivo = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clienteDoCard])
+  const termoCliente = dados.cliente
+  useEffect(() => {
+    if (!mostrarAchados || termoCliente.trim().length < 3) { setAchados([]); return }
+    let vivo = true
+    setBuscandoCrm(true)
+    const t = setTimeout(async () => {
+      const r = await clientesDoCrm({ busca: termoCliente })
+      if (vivo) { setAchados(r); setBuscandoCrm(false) }
+    }, 300)
+    return () => { vivo = false; clearTimeout(t) }
+  }, [termoCliente, mostrarAchados])
+  const escolherDoCrm = (c: ClienteCrm) => {
+    setDoCrm(c)
+    setDados(d => aplicarClienteCrm(d, c, true))
+    setMostrarAchados(false)
+    setAchados([])
+  }
 
   const m = MODELOS[tipo]
   const set = <K extends keyof DadosDocumento>(k: K, v: DadosDocumento[K]) => setDados(d => ({ ...d, [k]: v }))
@@ -184,7 +238,7 @@ function NovoDocumento({ lista, onSalvo }: { lista: DocumentoCampo[]; onSalvo(id
   if (!dados.cliente.trim()) falta.push('o cliente')
   if (!dados.equipamentos.some(e => e.descricao.trim() || e.patrimonio.trim())) falta.push('ao menos um equipamento')
   if (!nosso.nome.trim()) falta.push('o nosso nome')
-  if (!nossaAss.png) falta.push('a nossa assinatura')
+  if (!nossaPng) falta.push('a nossa assinatura')
   if (modoCliente === 'tela' && !cliente.nome.trim()) falta.push('o nome de quem assina pelo cliente')
   if (modoCliente === 'tela' && !clienteAss.png) falta.push('a assinatura do cliente')
 
@@ -193,22 +247,32 @@ function NovoDocumento({ lista, onSalvo }: { lista: DocumentoCampo[]; onSalvo(id
     setSalvando(true)
     try {
       const limpos: DadosDocumento = { ...dados, equipamentos: dados.equipamentos.filter(e => e.descricao.trim() || e.patrimonio.trim()) }
-      const pessoaNossa: AssinaturaPessoa = { ...nosso, assinatura: nossaAss.png!, em: nossaAss.em! }
+      const pessoaNossa: AssinaturaPessoa = {
+        ...nosso, assinatura: nossaPng!, em: usarGuardada ? new Date().toISOString() : nossaAss.em!,
+      }
       const pessoaCliente: AssinaturaPessoa | null = modoCliente === 'tela'
         ? { ...cliente, assinatura: clienteAss.png!, em: clienteAss.em! } : null
       const id = await emitirDocumento({
         tipo, dados: limpos, demandaId: cards[0]?.id ?? null, tecnicoId: tecnicoId ?? null,
         nosso: pessoaNossa, cliente: pessoaCliente, usuarioId: usuario.id,
       })
+      // Guardar não pode derrubar o documento, que já está salvo: vira aviso.
+      const mudou = !guardada || guardada.assinatura !== nossaPng || guardada.nome !== nosso.nome
+        || (guardada.cargo ?? '') !== nosso.cargo || (guardada.documento ?? '') !== nosso.documento
+      if ((usarGuardada || guardar) && mudou) {
+        await guardarAssinatura({ ...nosso, assinatura: nossaPng! }).catch(e => toast(e instanceof Error ? e.message : String(e), 'info'))
+      }
       toast(modoCliente === 'tela' ? 'Documento salvo e assinado.' : 'Documento salvo. Agora mande o link ao cliente.')
       onSalvo(id)
     } catch (e) { erro(e) } finally { setSalvando(false) }
   }
 
-  const previa = () => imprimir(
+  const [vendoPrevia, setVendoPrevia] = useState(false)
+  const folhaPrevia = (
     <FolhaDocumento tipo={tipo} numero={null} dados={dados} emitidoEm={null} rascunho
-      nosso={{ ...nosso, assinatura: nossaAss.png, em: nossaAss.em }}
-      cliente={modoCliente === 'tela' ? { ...cliente, assinatura: clienteAss.png, em: clienteAss.em } : { nome: null, cargo: null, documento: null, assinatura: null, em: null }} />)
+      nosso={{ ...nosso, assinatura: nossaPng, em: usarGuardada ? new Date().toISOString() : nossaAss.em }}
+      cliente={modoCliente === 'tela' ? { ...cliente, assinatura: clienteAss.png, em: clienteAss.em } : { nome: null, cargo: null, documento: null, assinatura: null, em: null }} />
+  )
 
   return (
     <div className="mx-auto max-w-3xl px-3 pb-32 pt-3 sm:px-4">
@@ -234,9 +298,41 @@ function NovoDocumento({ lista, onSalvo }: { lista: DocumentoCampo[]; onSalvo(id
             <Input value={dados.referencia} onChange={e => set('referencia', e.target.value)} placeholder={m.rotuloReferencia === 'FICHA' ? '001429/26' : '041803'} />
           </Campo>
           <Campo rotulo="Data prevista"><Input type="date" value={dados.data_prevista} onChange={e => set('data_prevista', e.target.value)} /></Campo>
-          <Campo rotulo="Cliente *" className="sm:col-span-2">
-            <Input value={dados.cliente} onChange={e => set('cliente', e.target.value)} placeholder="Razão social" />
-          </Campo>
+          <div className="relative sm:col-span-2">
+            <Campo rotulo="Cliente * — busca no CRM por nome, CNPJ ou código do Sisloc">
+              <Input value={dados.cliente} autoComplete="off"
+                onChange={e => { set('cliente', e.target.value); setDoCrm(null); setMostrarAchados(true) }}
+                onFocus={() => setMostrarAchados(true)}
+                onBlur={() => setTimeout(() => setMostrarAchados(false), 200)}
+                placeholder="Digite 3 letras do cliente, o CNPJ ou o código do Sisloc" />
+            </Campo>
+            {mostrarAchados && (achados.length > 0 || buscandoCrm) && (
+              <ul className="absolute inset-x-0 top-full z-20 mt-1 max-h-72 overflow-y-auto rounded-xl bg-white shadow-lg ring-1 ring-slate-200">
+                {buscandoCrm && !achados.length && <li className="px-3 py-2 text-[12.5px] text-slate-500">Procurando no CRM…</li>}
+                {achados.map(c => (
+                  <li key={c.empresa_id}>
+                    <button type="button" onMouseDown={e => e.preventDefault()} onClick={() => escolherDoCrm(c)}
+                      className="w-full px-3 py-2 text-left hover:bg-brand-50">
+                      <div className="truncate text-[13px] font-semibold text-slate-800">{c.razao_social || c.nome}</div>
+                      <div className="truncate text-[11.5px] text-slate-500">
+                        {[c.razao_social && c.nome !== c.razao_social ? c.nome : null, formatarDocumento(c.documento), c.endereco,
+                          c.codigo_sisloc ? `Sisloc ${c.codigo_sisloc}` : null].filter(Boolean).join(' · ')}
+                        {c.sisloc_situacao && c.sisloc_situacao !== 'Normal' && <b className="ml-1 text-red-700">{c.sisloc_situacao}</b>}
+                      </div>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {doCrm && (
+              <p className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[12px] text-emerald-800">
+                <Building2 size={13} />Dados do CRM{doCrm.codigo_sisloc ? ` · Sisloc ${doCrm.codigo_sisloc}` : ''} — confira e complete.
+                {doCrm.sisloc_situacao && /bloq|alerta/i.test(doCrm.sisloc_situacao) && (
+                  <span className="inline-flex items-center gap-1 rounded bg-red-50 px-1.5 py-0.5 font-bold text-red-700 ring-1 ring-red-200"><AlertTriangle size={12} />{doCrm.sisloc_situacao} no Sisloc</span>
+                )}
+              </p>
+            )}
+          </div>
           {anterior && !dados.cnpj && (
             <button type="button" onClick={() => setDados(d => ({ ...d, endereco: d.endereco || anterior.dados.endereco, cnpj: anterior.dados.cnpj, fone: anterior.dados.fone, contato: d.contato || anterior.dados.contato, fone_contato: d.fone_contato || anterior.dados.fone_contato, obra: d.obra || anterior.dados.obra }))}
               className="sm:col-span-2 rounded-lg bg-brand-50 px-3 py-2 text-left text-[12.5px] font-semibold text-brand-800 ring-1 ring-brand-100 hover:bg-brand-100">
@@ -291,7 +387,28 @@ function NovoDocumento({ lista, onSalvo }: { lista: DocumentoCampo[]; onSalvo(id
           <Campo rotulo="Cargo"><Input value={nosso.cargo} onChange={e => setNosso(n => ({ ...n, cargo: e.target.value }))} /></Campo>
           <Campo rotulo="Documento"><Input value={nosso.documento} onChange={e => setNosso(n => ({ ...n, documento: e.target.value }))} placeholder="matrícula, RG ou CPF" /></Campo>
         </div>
-        <div className="mt-3"><AssinaturaPad onChange={(png, em) => setNossaAss({ png, em })} /></div>
+        {usarGuardada && guardada?.assinatura ? (
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <div className="flex h-[110px] min-w-[220px] flex-1 items-center justify-center rounded-xl bg-[#ffffff] ring-1 ring-[#cbd5e1]">
+              <img src={guardada.assinatura} alt="Sua assinatura guardada" className="max-h-[96px] max-w-full object-contain" />
+            </div>
+            <div className="text-[12.5px] text-slate-600">
+              <p className="font-semibold text-emerald-700">Sua assinatura guardada vai neste documento.</p>
+              <Botao type="button" className="mt-1.5" onClick={() => { setUsarGuardada(false); setNossaAss({ png: null, em: null }) }}>Assinar de novo</Botao>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="mt-3"><AssinaturaPad onChange={(png, em) => setNossaAss({ png, em })} /></div>
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="flex items-center gap-2 text-[12.5px] text-slate-600">
+                <input type="checkbox" checked={guardar} onChange={e => setGuardar(e.target.checked)} />
+                Guardar minha assinatura para os próximos documentos
+              </label>
+              {guardada?.assinatura && <button type="button" onClick={() => setUsarGuardada(true)} className="text-[12.5px] font-semibold text-brand-700 hover:underline">Usar a guardada</button>}
+            </div>
+          </>
+        )}
       </Bloco>
 
       <Bloco titulo="6. Assinatura do cliente">
@@ -322,10 +439,17 @@ function NovoDocumento({ lista, onSalvo }: { lista: DocumentoCampo[]; onSalvo(id
         )}
       </Bloco>
 
+      {vendoPrevia && (
+        <section className="mt-4">
+          <h2 className="mb-2 text-[12px] font-bold uppercase tracking-wider text-slate-500">Prévia do documento</h2>
+          <FolhaNaTela>{folhaPrevia}</FolhaNaTela>
+        </section>
+      )}
+
       <div className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 px-3 py-2.5 pb-[calc(0.625rem+var(--safe-bottom))] backdrop-blur print:hidden">
         <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-2">
           <span title={falta.join(', ')} className="min-w-0 flex-1 truncate text-[12px] text-slate-500">{falta.length ? `Falta ${falta.join(', ')}.` : 'Pronto para salvar.'}</span>
-          <Botao type="button" onClick={previa}><Printer size={14} />Pré-visualizar</Botao>
+          <Botao type="button" onClick={() => setVendoPrevia(v => !v)}><Printer size={14} />{vendoPrevia ? 'Fechar a prévia' : 'Pré-visualizar'}</Botao>
           <Botao type="button" variante="sucesso" disabled={!!falta.length || salvando} onClick={salvar}>
             <CheckCircle2 size={15} />{salvando ? 'Salvando…' : modoCliente === 'tela' ? 'Salvar assinado' : 'Salvar e gerar o link'}
           </Botao>
@@ -389,7 +513,9 @@ function DocumentoAberto({ id, onMudou }: { id: string; onMudou(): void }) {
       </div>
 
       <div className="mt-3 flex flex-wrap gap-2 print:hidden">
-        <Botao variante="primario" onClick={() => imprimir(folha)}><Printer size={14} />Imprimir / salvar PDF</Botao>
+        <BotoesPdf folha={folha} nome={nomeDoArquivo(doc)} chave={doc.cliente_assinou_em ?? 'sem'}
+          texto={`${MODELOS[doc.tipo].titulo} ${numeroDoc(doc.numero)} — Nova Opção`} />
+        <Botao onClick={() => imprimir(folha)}><Printer size={14} />Imprimir</Botao>
         {!doc.cliente_assinou_em && (
           <>
             <Botao onClick={() => setAssinando(true)}><FileSignature size={14} />Cliente assina na tela</Botao>
@@ -419,7 +545,7 @@ function DocumentoAberto({ id, onMudou }: { id: string; onMudou(): void }) {
         }} />
       )}
 
-      <div className="mt-4 overflow-x-auto rounded-xl bg-slate-200/60 p-2 sm:p-4">{folha}</div>
+      <div className="mt-4"><FolhaNaTela>{folha}</FolhaNaTela></div>
     </div>
   )
 }

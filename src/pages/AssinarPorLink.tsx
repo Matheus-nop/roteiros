@@ -5,11 +5,12 @@
 import { CheckCircle2, Printer } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { AssinaturaPad } from '../components/AssinaturaPad'
-import { FolhaDocumento } from '../components/FolhaDocumento'
+import { BotoesPdf } from '../components/BotoesPdf'
+import { FolhaDocumento, FolhaNaTela } from '../components/FolhaDocumento'
 import { Logo } from '../components/Logo'
 import { usePrint } from '../components/Print'
 import { Botao, Campo, Carregando, Input } from '../components/ui'
-import { MODELOS, assinarPeloLink, dataHora, documentoPeloLink, numeroDoc, type DocumentoPeloLink } from '../lib/documentos'
+import { MODELOS, assinarPeloLink, dataHora, documentoPeloLink, nomeDoArquivo, numeroDoc, type DocumentoPeloLink } from '../lib/documentos'
 
 export function AssinarPorLink({ token }: { token: string }) {
   const { imprimir } = usePrint()
@@ -52,14 +53,17 @@ export function AssinarPorLink({ token }: { token: string }) {
             <h1 className="text-lg font-bold text-slate-900">{MODELOS[doc.tipo].titulo.toLowerCase().replace(/^./, c => c.toUpperCase())}</h1>
             <p className="text-[13px] text-slate-500">{numeroDoc(doc.numero)} · Nova Opção · emitido em {dataHora(doc.criado_em)} por {doc.nosso_nome}</p>
 
-            <div className="mt-3 overflow-x-auto rounded-xl bg-slate-200/60 p-2">{folha}</div>
+            <div className="mt-3"><FolhaNaTela>{folha}</FolhaNaTela></div>
 
             {doc.cliente_assinou_em ? (
               <div className="mt-4 rounded-xl bg-emerald-50 p-4 text-center ring-1 ring-emerald-200">
                 <CheckCircle2 className="mx-auto text-emerald-600" size={28} />
                 <p className="mt-1 text-[15px] font-bold text-emerald-900">Documento assinado</p>
                 <p className="text-[13px] text-emerald-800">por {doc.cliente_nome} em {dataHora(doc.cliente_assinou_em)}. Obrigado!</p>
-                <Botao className="mt-3" onClick={() => folha && imprimir(folha)}><Printer size={14} />Imprimir / salvar PDF</Botao>
+                <div className="mt-3 flex flex-wrap justify-center gap-2">
+                  {folha && <BotoesPdf folha={folha} nome={nomeDoArquivo(doc)} chave={doc.cliente_assinou_em} />}
+                  <Botao onClick={() => folha && imprimir(folha)}><Printer size={14} />Imprimir</Botao>
+                </div>
               </div>
             ) : vencido ? (
               <div className="mt-4 rounded-xl bg-amber-50 p-4 text-center text-[13px] text-amber-900 ring-1 ring-amber-200">
