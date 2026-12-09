@@ -45,7 +45,7 @@ function Assinatura({ titulo, p, emissor }: { titulo: string; p: Assinante; emis
   )
 }
 
-export function FolhaDocumento({ tipo, numero, revisao, dados, nosso, cliente, emitidoEm, rascunho }: {
+export function FolhaDocumento({ tipo, numero, revisao, dados, nosso, cliente, emitidoEm, rascunho, correcao }: {
   tipo: TipoDocumento
   numero: number | null
   /** A revisão (0026): alterar mantém o número e soma "rev. 1". */
@@ -56,6 +56,8 @@ export function FolhaDocumento({ tipo, numero, revisao, dados, nosso, cliente, e
   emitidoEm: string | null
   /** Pré-visualização antes de salvar: tarja no topo. */
   rascunho?: boolean
+  /** Correção administrativa (0028): os dados mudaram, as assinaturas são as da original. */
+  correcao?: { motivo: string; por: string | null; em: string | null } | null
 }) {
   const m = MODELOS[tipo]
   const quando = emitidoEm ?? new Date().toISOString()
@@ -158,6 +160,15 @@ export function FolhaDocumento({ tipo, numero, revisao, dados, nosso, cliente, e
           <Assinatura titulo={m.nossoRotulo} p={nosso} emissor />
           <Assinatura titulo={m.clienteRotulo} p={cliente} />
         </div>
+
+        {/* a correção administrativa: dito no papel, sempre */}
+        {correcao && (
+          <div className={`border-t ${B} bg-[#fff7ed] px-2 py-1.5 text-[9.5px] leading-snug text-[#7c2d12]`}>
+            <b>Revisão {revisao} — correção administrativa</b> em {correcao.em ? dataHora(correcao.em) : '—'}
+            {correcao.por ? ` por ${correcao.por}` : ''}: {correcao.motivo}. Os dados acima foram corrigidos depois das assinaturas;
+            as assinaturas são as da versão original ({numeroDoc(numero)}), colhidas nas datas indicadas.
+          </div>
+        )}
 
         {/* o aviso do aplicativo */}
         <div className={`border-t ${B} bg-[#f3f4f6] px-2 py-1.5 text-center text-[9.5px] leading-snug`}>

@@ -17,13 +17,13 @@ import { useToast } from '../hooks/useToast'
 import { usePrint } from '../components/Print'
 import { AssinaturaPad } from '../components/AssinaturaPad'
 import { BotoesPdf } from '../components/BotoesPdf'
-import { FolhaDocumento, FolhaNaTela } from '../components/FolhaDocumento'
+import { FolhaDocumento, FolhaNaTela, type Assinante } from '../components/FolhaDocumento'
 import { Botao, Campo, Carregando, Input, Textarea, Vazio, cx } from '../components/ui'
 import { PAPEL_LABEL } from '../lib/status'
 import {
   MODELOS, TIPOS_DOCUMENTO, aplicarClienteCrm, assinarNaTela, clientesDoCrm, formatarDocumento, guardarAssinatura,
   lerAssinaturaGuardada, nomeDoArquivo, type AssinaturaGuardada, apagarRascunho, lerRascunho, listarRascunhos,
-  numeroDoDocumento, retirarAssinatura, linhaPreenchida, type LinhaEquipamento, salvarRascunho, type Rascunho, dadosDosCards, dadosVazios, dataHora, emitirDocumento, linhaVazia,
+  numeroDoDocumento, retirarAssinatura, linhaPreenchida, corrigirDocumento, type LinhaEquipamento, salvarRascunho, type Rascunho, dadosDosCards, dadosVazios, dataHora, emitirDocumento, linhaVazia,
   linkDeAssinatura, listarDocumentos, lerDocumento, marcarLancado, numeroDoc, textoDoWhatsApp, tipoDoCard,
   type AssinaturaPessoa, type ClienteCrm, type DadosDocumento, type DocumentoCampo, type TipoDocumento,
 } from '../lib/documentos'
@@ -38,6 +38,7 @@ export function Documentos() {
   const novo = busca.get('novo') === '1'
   const alterar = busca.get('alterar')
   const rascunho = busca.get('rascunho')
+  const corrigir = busca.get('corrigir')
   const [lista, setLista] = useState<DocumentoCampo[] | null>(null)
   const [rascunhos, setRascunhos] = useState<Rascunho[]>([])
   const [falha, setFalha] = useState<string | null>(null)
@@ -53,7 +54,7 @@ export function Documentos() {
 
   const salvo = (id: string) => { carregar(); nav(`/documentos?ver=${id}`, { replace: true }) }
   if (novo) return <NovoDocumento lista={lista ?? []} onSalvo={salvo} onRascunho={carregar} />
-  if (alterar || rascunho) return <EditorCarregado alterar={alterar} rascunho={rascunho} lista={lista ?? []} onSalvo={salvo} onRascunho={carregar} />
+  if (alterar || rascunho || corrigir) return <EditorCarregado alterar={alterar ?? corrigir} correcao={!!corrigir} rascunho={rascunho} lista={lista ?? []} onSalvo={salvo} onRascunho={carregar} />
   if (ver) return <DocumentoAberto id={ver} onMudou={carregar} />
   return <Lista lista={lista} rascunhos={rascunhos} falha={falha} onAtualizar={carregar} />
 }
@@ -66,11 +67,13 @@ interface Inicial {
   tecnicoId: string | null
   /** Alterar (0026): o documento que a revisão substitui. */
   substitui: { id: string; rotulo: string } | null
+  /** Correção administrativa (0028): os dados mudam, as assinaturas da original ficam. */
+  correcao?: { nosso: Assinante; cliente: Assinante } | null
   rascunhoId: string | null
 }
 
-function EditorCarregado({ alterar, rascunho, lista, onSalvo, onRascunho }: {
-  alterar: string | null; rascunho: string | null; lista: DocumentoCampo[]; onSalvo(id: string): void; onRascunho(): void
+function EditorCarregado({ alterar, correcao, rascunho, lista, onSalvo, onRascunho }: {
+  alterar: string | null; correcao: boolean; rascunho: string | null; lista: DocumentoCampo[]; onSalvo(id: string): void; onRascunho(): void
 }) {
   const [inicial, setInicial] = useState<Inicial | null | undefined>(undefined)
   const [falha, setFalha] = useState<string | null>(null)
@@ -91,15 +94,19 @@ function EditorCarregado({ alterar, rascunho, lista, onSalvo, onRascunho }: {
           if (!d) { setInicial(null); return }
           if (d.substituido_por_id) { setFalha('Este documento já foi alterado: abra a revisão que vale e altere a partir dela.'); setInicial(null); return }
           setInicial({ tipo: d.tipo, dados: d.dados, demandaId: d.demanda_id, tecnicoId: d.tecnico_id,
-            substitui: { id: d.id, rotulo: numeroDoDocumento(d) }, rascunhoId: null })
+            substitui: { id: d.id, rotulo: numeroDoDocumento(d) }, rascunhoId: null,
+            correcao: correcao ? {
+              nosso: { nome: d.nosso_nome, cargo: d.nosso_cargo, documento: d.nosso_documento, assinatura: d.nossa_assinatura, em: d.nosso_assinou_em },
+              cliente: { nome: d.cliente_nome, cargo: d.cliente_cargo, documento: d.cliente_documento, assinatura: d.cliente_assinatura, em: d.cliente_assinou_em },
+            } : null })
         }
       } catch (e) { if (vivo) { setFalha(e instanceof Error ? e.message : String(e)); setInicial(null) } }
     })()
     return () => { vivo = false }
-  }, [alterar, rascunho])
+  }, [alterar, rascunho, correcao])
   if (inicial === undefined) return <Carregando />
   if (inicial === null) return <div className="mx-auto max-w-lg px-4 py-8"><Vazio titulo={falha ?? 'Não encontrado'} texto="Volte à lista de documentos." /></div>
-  return <NovoDocumento key={alterar ?? rascunho ?? ''} lista={lista} inicial={inicial} onSalvo={onSalvo} onRascunho={onRascunho} />
+  return <NovoDocumento key={`${alterar ?? rascunho ?? ''}${correcao ? ':c' : ''}`} lista={lista} inicial={inicial} onSalvo={onSalvo} onRascunho={onRascunho} />
 }
 
 // ---------------------------------------------------------------- lista
@@ -330,10 +337,32 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial }: { lista: Documen
     if (!(dados.retirados ?? []).some(linhaPreenchida)) falta.push('o equipamento que está vindo')
     if (!dados.equipamentos.some(linhaPreenchida)) falta.push('o equipamento que está indo')
   } else if (!dados.equipamentos.some(linhaPreenchida)) falta.push('ao menos um equipamento')
-  if (!nosso.nome.trim()) falta.push('o nosso nome')
-  if (!nossaPng) falta.push('a nossa assinatura')
-  if (modoCliente === 'tela' && !cliente.nome.trim()) falta.push('o nome de quem assina pelo cliente')
-  if (modoCliente === 'tela' && !clienteAss.png) falta.push('a assinatura do cliente')
+  const corrigindo = inicial?.correcao ?? null
+  const [motivoCorrecao, setMotivoCorrecao] = useState('')
+  if (corrigindo) {
+    if (!motivoCorrecao.trim()) falta.push('o motivo da correção')
+  } else {
+    if (!nosso.nome.trim()) falta.push('o nosso nome')
+    if (!nossaPng) falta.push('a nossa assinatura')
+    if (modoCliente === 'tela' && !cliente.nome.trim()) falta.push('o nome de quem assina pelo cliente')
+    if (modoCliente === 'tela' && !clienteAss.png) falta.push('a assinatura do cliente')
+  }
+
+  // Correção administrativa (0028): a revisão leva as assinaturas da original.
+  const salvarCorrecao = async () => {
+    if (!corrigindo || !inicial?.substitui || falta.length) return
+    setSalvando(true)
+    try {
+      const limpos: DadosDocumento = {
+        ...dados,
+        equipamentos: dados.equipamentos.filter(linhaPreenchida),
+        retirados: m.troca ? (dados.retirados ?? []).filter(linhaPreenchida) : [],
+      }
+      const id = await corrigirDocumento(inicial.substitui.id, limpos, motivoCorrecao)
+      toast('Corrigido. As assinaturas da original foram mantidas, e o papel diz isso.')
+      onSalvo(id)
+    } catch (e) { erro(e) } finally { setSalvando(false) }
+  }
 
   const salvar = async () => {
     if (!usuario || falta.length) return
@@ -380,7 +409,10 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial }: { lista: Documen
   }
 
   const [vendoPrevia, setVendoPrevia] = useState(false)
-  const folhaPrevia = (
+  const folhaPrevia = corrigindo ? (
+    <FolhaDocumento tipo={tipo} numero={null} dados={dados} emitidoEm={null} rascunho nosso={corrigindo.nosso} cliente={corrigindo.cliente}
+      correcao={{ motivo: motivoCorrecao || '…', por: usuario?.perfil.nome ?? null, em: new Date().toISOString() }} />
+  ) : (
     <FolhaDocumento tipo={tipo} numero={null} dados={dados} emitidoEm={null} rascunho
       nosso={{ ...nosso, assinatura: nossaPng, em: usarGuardada ? new Date().toISOString() : nossaAss.em }}
       cliente={modoCliente === 'tela' ? { ...cliente, assinatura: clienteAss.png, em: clienteAss.em } : { nome: null, cargo: null, documento: null, assinatura: null, em: null }} />
@@ -390,16 +422,24 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial }: { lista: Documen
     <div className="mx-auto max-w-3xl px-3 pb-32 pt-3 sm:px-4">
       <button onClick={() => nav(-1)} className="toque inline-flex items-center gap-1.5 text-[13px] font-semibold text-slate-500 hover:text-slate-800"><ArrowLeft size={15} />Voltar</button>
       <h1 className="mt-1 text-xl font-bold text-slate-900">
-        {inicial?.substitui ? `Alterar ${inicial.substitui.rotulo}` : rascunhoId ? 'Continuar o rascunho' : 'Novo documento'}
+        {corrigindo && inicial?.substitui ? `Corrigir ${inicial.substitui.rotulo} sem nova assinatura`
+          : inicial?.substitui ? `Alterar ${inicial.substitui.rotulo}` : rascunhoId ? 'Continuar o rascunho' : 'Novo documento'}
       </h1>
       {cards.length > 0 && <p className="text-[12.5px] text-slate-500">Preenchido a partir do card do roteiro — confira e complete.</p>}
-      {inicial?.substitui && (
+      {corrigindo && inicial?.substitui && (
+        <p className="mt-2 rounded-lg bg-orange-50 px-3 py-2.5 text-[12.5px] text-orange-900 ring-1 ring-orange-200">
+          Para <b>padronizar</b> — nome do cliente, equipamento esquecido, um número digitado errado. Sai a revisão com o mesmo número,
+          com <b>as duas assinaturas da {inicial.substitui.rotulo}</b> e uma nota no papel dizendo o que se corrigiu, quem e quando.
+          A {inicial.substitui.rotulo} fica guardada como estava. Se o cliente precisa concordar com a mudança, use <b>Alterar</b>.
+        </p>
+      )}
+      {!corrigindo && inicial?.substitui && (
         <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2.5 text-[12.5px] text-amber-900 ring-1 ring-amber-200">
           Ao salvar, sai a <b>revisão nova, com o mesmo número</b>, e a {inicial.substitui.rotulo} fica marcada como substituída —
           não se apaga. O texto mudou: <b>o cliente assina de novo</b> (na tela ou pelo link novo).
         </p>
       )}
-      {!souTecnico && (
+      {!souTecnico && !corrigindo && (
         <div className="mt-3 rounded-xl bg-white p-3 shadow-sm ring-1 ring-slate-200">
           <Campo rotulo="Quem termina no celular (opcional)">
             <select value={tecnicoDestino} onChange={e => setTecnicoDestino(e.target.value)} className="campo">
@@ -414,8 +454,8 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial }: { lista: Documen
       <Bloco titulo="1. Qual documento">
         <div className="grid grid-cols-2 gap-2">
           {TIPOS_DOCUMENTO.map(t => (
-            <button key={t} type="button" onClick={() => setTipo(t)}
-              className={cx('toque rounded-xl px-3 py-2 text-left text-[13px] font-bold ring-1 transition',
+            <button key={t} type="button" onClick={() => setTipo(t)} disabled={!!corrigindo && t !== tipo}
+              className={cx('toque rounded-xl px-3 py-2 text-left text-[13px] font-bold ring-1 transition disabled:opacity-40',
                 tipo === t ? 'bg-brand-700 text-white ring-brand-700' : 'bg-white text-slate-700 ring-slate-200 hover:bg-slate-50')}>
               {MODELOS[t].rotulo}
             </button>
@@ -520,6 +560,14 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial }: { lista: Documen
         )}
       </Bloco>
 
+      {corrigindo ? (
+        <Bloco titulo="5. Motivo da correção">
+          <Input value={motivoCorrecao} onChange={e => setMotivoCorrecao(e.target.value)} maxLength={300}
+            placeholder="Nome do cliente padronizado pelo CRM; equipamento esquecido incluído" />
+          <p className="mt-1.5 text-[12px] text-slate-500">Vai impresso no papel, com o seu nome e a hora. As assinaturas não mudam.</p>
+        </Bloco>
+      ) : (
+        <>
       <Bloco titulo="5. Nossa assinatura">
         <div className="grid gap-3 sm:grid-cols-3">
           <Campo rotulo="Nome *"><Input value={nosso.nome} onChange={e => setNosso(n => ({ ...n, nome: e.target.value }))} /></Campo>
@@ -577,6 +625,8 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial }: { lista: Documen
           </p>
         )}
       </Bloco>
+        </>
+      )}
 
       {vendoPrevia && (
         <section className="mt-4">
@@ -589,12 +639,20 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial }: { lista: Documen
         <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-2">
           <span title={falta.join(', ')} className="min-w-0 flex-1 truncate text-[12px] text-slate-500">{falta.length ? `Falta ${falta.join(', ')}.` : 'Pronto para salvar.'}</span>
           <Botao type="button" onClick={() => setVendoPrevia(v => !v)}><Printer size={14} />{vendoPrevia ? 'Fechar a prévia' : 'Pré-visualizar'}</Botao>
-          <Botao type="button" disabled={salvandoRascunho || !dados.cliente.trim()} onClick={salvarComoRascunho} title="Guarda sem assinatura, para terminar depois — em outro aparelho, ou com o técnico">
-            <Save size={14} />{salvandoRascunho ? 'Salvando…' : 'Salvar rascunho'}
-          </Botao>
-          <Botao type="button" variante="sucesso" disabled={!!falta.length || salvando} onClick={salvar}>
-            <CheckCircle2 size={15} />{salvando ? 'Salvando…' : modoCliente === 'tela' ? 'Salvar assinado' : 'Salvar e gerar o link'}
-          </Botao>
+          {corrigindo ? (
+            <Botao type="button" variante="sucesso" disabled={!!falta.length || salvando} onClick={salvarCorrecao}>
+              <CheckCircle2 size={15} />{salvando ? 'Salvando…' : 'Salvar correção'}
+            </Botao>
+          ) : (
+            <>
+              <Botao type="button" disabled={salvandoRascunho || !dados.cliente.trim()} onClick={salvarComoRascunho} title="Guarda sem assinatura, para terminar depois — em outro aparelho, ou com o técnico">
+                <Save size={14} />{salvandoRascunho ? 'Salvando…' : 'Salvar rascunho'}
+              </Botao>
+              <Botao type="button" variante="sucesso" disabled={!!falta.length || salvando} onClick={salvar}>
+                <CheckCircle2 size={15} />{salvando ? 'Salvando…' : modoCliente === 'tela' ? 'Salvar assinado' : 'Salvar e gerar o link'}
+              </Botao>
+            </>
+          )}
         </div>
       </div>
     </div>
@@ -640,6 +698,7 @@ function DocumentoAberto({ id, onMudou }: { id: string; onMudou(): void }) {
   const link = linkDeAssinatura(doc.link_token)
   const folha = (
     <FolhaDocumento tipo={doc.tipo} numero={doc.numero_base ?? doc.numero} revisao={doc.revisao} dados={doc.dados} emitidoEm={doc.criado_em}
+      correcao={doc.correcao_motivo ? { motivo: doc.correcao_motivo, por: doc.correcao_por ?? null, em: doc.correcao_em ?? null } : null}
       nosso={{ nome: doc.nosso_nome, cargo: doc.nosso_cargo, documento: doc.nosso_documento, assinatura: doc.nossa_assinatura, em: doc.nosso_assinou_em }}
       cliente={{ nome: doc.cliente_nome, cargo: doc.cliente_cargo, documento: doc.cliente_documento, assinatura: doc.cliente_assinatura, em: doc.cliente_assinou_em }} />
   )
@@ -682,6 +741,11 @@ function DocumentoAberto({ id, onMudou }: { id: string; onMudou(): void }) {
           </>
         )}
         {vivo && <Botao onClick={() => nav(`/documentos?alterar=${doc.id}`)}><PencilLine size={14} />Alterar documento</Botao>}
+        {vivo && escritorio && doc.cliente_assinou_em && (
+          <Botao onClick={() => nav(`/documentos?corrigir=${doc.id}`)} title="Padronizar os dados (nome do cliente, equipamento esquecido) mantendo as assinaturas">
+            <PencilLine size={14} />Corrigir sem nova assinatura
+          </Botao>
+        )}
         {vivo && doc.cliente_assinou_em && (
           <Botao variante="perigo" onClick={() => setRetirando(r => !r)}><Eraser size={14} />Retirar assinatura do cliente</Botao>
         )}
