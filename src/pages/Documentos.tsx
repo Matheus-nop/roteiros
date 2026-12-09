@@ -68,7 +68,7 @@ interface Inicial {
   /** Alterar (0026): o documento que a revisão substitui. */
   substitui: { id: string; rotulo: string } | null
   /** Correção administrativa (0028): os dados mudam, as assinaturas da original ficam. */
-  correcao?: { nosso: Assinante; cliente: Assinante } | null
+  correcao?: { nosso: Assinante; cliente: Assinante; tipoOriginal: TipoDocumento } | null
   rascunhoId: string | null
 }
 
@@ -98,6 +98,7 @@ function EditorCarregado({ alterar, correcao, rascunho, lista, onSalvo, onRascun
             correcao: correcao ? {
               nosso: { nome: d.nosso_nome, cargo: d.nosso_cargo, documento: d.nosso_documento, assinatura: d.nossa_assinatura, em: d.nosso_assinou_em },
               cliente: { nome: d.cliente_nome, cargo: d.cliente_cargo, documento: d.cliente_documento, assinatura: d.cliente_assinatura, em: d.cliente_assinou_em },
+              tipoOriginal: d.tipo,
             } : null })
         }
       } catch (e) { if (vivo) { setFalha(e instanceof Error ? e.message : String(e)); setInicial(null) } }
@@ -358,7 +359,7 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial }: { lista: Documen
         equipamentos: dados.equipamentos.filter(linhaPreenchida),
         retirados: m.troca ? (dados.retirados ?? []).filter(linhaPreenchida) : [],
       }
-      const id = await corrigirDocumento(inicial.substitui.id, limpos, motivoCorrecao)
+      const id = await corrigirDocumento(inicial.substitui.id, limpos, motivoCorrecao, tipo !== corrigindo.tipoOriginal ? tipo : null)
       toast('Corrigido. As assinaturas da original foram mantidas, e o papel diz isso.')
       onSalvo(id)
     } catch (e) { erro(e) } finally { setSalvando(false) }
@@ -411,7 +412,7 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial }: { lista: Documen
   const [vendoPrevia, setVendoPrevia] = useState(false)
   const folhaPrevia = corrigindo ? (
     <FolhaDocumento tipo={tipo} numero={null} dados={dados} emitidoEm={null} rascunho nosso={corrigindo.nosso} cliente={corrigindo.cliente}
-      correcao={{ motivo: motivoCorrecao || '…', por: usuario?.perfil.nome ?? null, em: new Date().toISOString() }} />
+      correcao={{ motivo: motivoCorrecao || '…', por: usuario?.perfil.nome ?? null, em: new Date().toISOString(), tipoAnterior: corrigindo.tipoOriginal }} />
   ) : (
     <FolhaDocumento tipo={tipo} numero={null} dados={dados} emitidoEm={null} rascunho
       nosso={{ ...nosso, assinatura: nossaPng, em: usarGuardada ? new Date().toISOString() : nossaAss.em }}
@@ -454,7 +455,7 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial }: { lista: Documen
       <Bloco titulo="1. Qual documento">
         <div className="grid grid-cols-2 gap-2">
           {TIPOS_DOCUMENTO.map(t => (
-            <button key={t} type="button" onClick={() => setTipo(t)} disabled={!!corrigindo && t !== tipo}
+            <button key={t} type="button" onClick={() => setTipo(t)}
               className={cx('toque rounded-xl px-3 py-2 text-left text-[13px] font-bold ring-1 transition disabled:opacity-40',
                 tipo === t ? 'bg-brand-700 text-white ring-brand-700' : 'bg-white text-slate-700 ring-slate-200 hover:bg-slate-50')}>
               {MODELOS[t].rotulo}
@@ -462,6 +463,13 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial }: { lista: Documen
           ))}
         </div>
       </Bloco>
+
+      {corrigindo && tipo !== corrigindo.tipoOriginal && (
+        <p className="mt-2 rounded-lg bg-orange-50 px-3 py-2.5 text-[12.5px] text-orange-900 ring-1 ring-orange-200">
+          O tipo muda de <b>{MODELOS[corrigindo.tipoOriginal].rotulo}</b> para <b>{MODELOS[tipo].rotulo}</b> — e com ele a declaração do papel.
+          As assinaturas continuam as da original, e a nota da correção diz que o tipo foi corrigido.
+        </p>
+      )}
 
       <Bloco titulo="2. Cliente e local">
         <div className="grid gap-3 sm:grid-cols-2">
@@ -699,7 +707,7 @@ function DocumentoAberto({ id, onMudou }: { id: string; onMudou(): void }) {
   const link = linkDeAssinatura(doc.link_token)
   const folha = (
     <FolhaDocumento tipo={doc.tipo} numero={doc.numero_base ?? doc.numero} revisao={doc.revisao} dados={doc.dados} emitidoEm={doc.criado_em}
-      correcao={doc.correcao_motivo ? { motivo: doc.correcao_motivo, por: doc.correcao_por ?? null, em: doc.correcao_em ?? null } : null}
+      correcao={doc.correcao_motivo ? { motivo: doc.correcao_motivo, por: doc.correcao_por ?? null, em: doc.correcao_em ?? null, tipoAnterior: doc.correcao_tipo_anterior ?? null } : null}
       nosso={{ nome: doc.nosso_nome, cargo: doc.nosso_cargo, documento: doc.nosso_documento, assinatura: doc.nossa_assinatura, em: doc.nosso_assinou_em }}
       cliente={{ nome: doc.cliente_nome, cargo: doc.cliente_cargo, documento: doc.cliente_documento, assinatura: doc.cliente_assinatura, em: doc.cliente_assinou_em }} />
   )

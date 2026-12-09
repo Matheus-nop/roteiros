@@ -31,7 +31,7 @@ export function AssinarPorLink({ token }: { token: string }) {
   const vencido = doc && !doc.cliente_assinou_em && new Date(doc.vence_em) < new Date()
   const folha = doc && (
     <FolhaDocumento tipo={doc.tipo} numero={doc.numero} revisao={doc.revisao} dados={doc.dados} emitidoEm={doc.criado_em}
-      correcao={doc.correcao_motivo ? { motivo: doc.correcao_motivo, por: doc.correcao_por ?? null, em: doc.correcao_em ?? null } : null}
+      correcao={doc.correcao_motivo ? { motivo: doc.correcao_motivo, por: doc.correcao_por ?? null, em: doc.correcao_em ?? null, tipoAnterior: doc.correcao_tipo_anterior ?? null } : null}
       nosso={{ nome: doc.nosso_nome, cargo: doc.nosso_cargo, documento: doc.nosso_documento, assinatura: doc.nossa_assinatura, em: doc.nosso_assinou_em }}
       cliente={{ nome: doc.cliente_nome, cargo: doc.cliente_cargo, documento: doc.cliente_documento, assinatura: doc.cliente_assinatura, em: doc.cliente_assinou_em }} />
   )

@@ -259,6 +259,8 @@ export interface DocumentoCampo {
   correcao_motivo?: string | null
   correcao_por?: string | null
   correcao_em?: string | null
+  /** 0030: o tipo de antes, quando a correção trocou o tipo. */
+  correcao_tipo_anterior?: TipoDocumento | null
 }
 
 export interface AssinaturaPessoa {
@@ -274,6 +276,7 @@ const supa = () => (db.modo === 'supabase' ? (db as unknown as SupabaseDb).clien
 /** A lista, SEM as imagens das assinaturas — trezentos documentos não podem pesar 20 MB. */
 const COLUNAS_0026 = ', substitui_id, origem_id, numero_base, revisao, substituido_por_id, assinaturas_retiradas'
 const COLUNAS_0028 = ', correcao_motivo, correcao_por, correcao_em'
+const COLUNAS_0030 = ', correcao_tipo_anterior'
 const COLUNAS_LISTA =
   'id, numero, tipo, demanda_id, tecnico_id, dados, nosso_nome, nosso_cargo, nosso_assinou_em, link_token, criado_por, criado_em, ' +
   'cliente_nome, cliente_cargo, cliente_assinou_em, cliente_via, lancado_no_sisloc, lancado_em, lancado_observacao'
@@ -293,7 +296,8 @@ export async function listarDocumentos(): Promise<DocumentoCampo[]> {
   // as colunas dela, e a lista lê como antes em vez de quebrar.
   let data: unknown[] | null = null
   let error: { code?: string; message?: string } | null = null
-  for (const colunas of [COLUNAS_LISTA + COLUNAS_0026 + COLUNAS_0028, COLUNAS_LISTA + COLUNAS_0026, COLUNAS_LISTA]) {
+  for (const colunas of [COLUNAS_LISTA + COLUNAS_0026 + COLUNAS_0028 + COLUNAS_0030, COLUNAS_LISTA + COLUNAS_0026 + COLUNAS_0028,
+    COLUNAS_LISTA + COLUNAS_0026, COLUNAS_LISTA]) {
     ;({ data, error } = await c.from('v_documentos_campo').select(colunas).order('criado_em', { ascending: false }).limit(500))
     if (error?.code !== '42703') break
   }
@@ -486,6 +490,7 @@ export interface DocumentoPeloLink {
   /** 0026: a revisão, e se foi alterado (o link deixa de assinar). */
   revisao?: number
   substituido?: boolean
+  correcao_tipo_anterior?: TipoDocumento | null
   /** 0028: a revisão é uma correção administrativa — a nota vai no papel. */
   correcao_motivo?: string | null
   correcao_por?: string | null
@@ -641,21 +646,27 @@ export const linhaPreenchida = (e: LinhaEquipamento) => !!(e.descricao.trim() ||
  * revisão nova leva as duas assinaturas da original, e o papel diz isso. Só o
  * escritório; o motivo é obrigatório. Devolve o id da revisão.
  */
-export async function corrigirDocumento(originalId: string, dados: DadosDocumento, motivo: string): Promise<string> {
+export async function corrigirDocumento(originalId: string, dados: DadosDocumento, motivo: string, tipo?: TipoDocumento | null): Promise<string> {
   const c = supa()
   if (!c) {
     const [o] = await db.select<DocumentoCampo>('v_documentos_campo', { eq: { id: originalId } })
     const [r] = await db.insert<{ id: string }>('v_documentos_campo', [{
       ...o, id: crypto.randomUUID(), dados, substitui_id: originalId, numero_base: o.numero_base ?? o.numero,
       revisao: (o.revisao ?? 0) + 1, correcao_motivo: motivo, correcao_por: 'Demonstração', correcao_em: new Date().toISOString(),
+      tipo: tipo ?? o.tipo, correcao_tipo_anterior: tipo && tipo !== o.tipo ? o.tipo : null,
       cliente_via: o.cliente_via ? 'correcao' : null, criado_em: new Date().toISOString(),
     }])
     await db.update('v_documentos_campo', originalId, { substituido_por_id: r.id })
     return r.id
   }
-  const { data, error } = await c.rpc('corrigir_documento_campo', { p_original: originalId, p_dados: dados, p_motivo: motivo })
+  // O tipo só vai quando muda: sem a 0030, a correção que não troca o tipo continua funcionando.
+  const args: Record<string, unknown> = { p_original: originalId, p_dados: dados, p_motivo: motivo }
+  if (tipo) args.p_tipo = tipo
+  const { data, error } = await c.rpc('corrigir_documento_campo', args)
   if (error) {
-    if (error.code === 'PGRST202') throw new Error('Para corrigir sem nova assinatura, falta rodar a migração 0028 no Supabase.')
+    if (error.code === 'PGRST202') throw new Error(tipo
+      ? 'Para trocar o tipo na correção, falta rodar a migração 0030 no Supabase.'
+      : 'Para corrigir sem nova assinatura, falta rodar a migração 0028 no Supabase.')
     throw new Error((error.message ?? '').replace(/^.*?:\s*/, '') || 'Não foi possível corrigir.')
   }
   return data as string

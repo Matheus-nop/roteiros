@@ -57,7 +57,7 @@ export function FolhaDocumento({ tipo, numero, revisao, dados, nosso, cliente, e
   /** Pré-visualização antes de salvar: tarja no topo. */
   rascunho?: boolean
   /** Correção administrativa (0028): os dados mudaram, as assinaturas são as da original. */
-  correcao?: { motivo: string; por: string | null; em: string | null } | null
+  correcao?: { motivo: string; por: string | null; em: string | null; tipoAnterior?: TipoDocumento | null } | null
 }) {
   const m = MODELOS[tipo]
   const quando = emitidoEm ?? new Date().toISOString()
@@ -167,7 +167,10 @@ export function FolhaDocumento({ tipo, numero, revisao, dados, nosso, cliente, e
         {correcao && (
           <div className={`border-t ${B} bg-[#fff7ed] px-2 py-1.5 text-[9.5px] leading-snug text-[#7c2d12]`}>
             <b>Revisão {revisao} — correção administrativa</b> em {correcao.em ? dataHora(correcao.em) : '—'}
-            {correcao.por ? ` por ${correcao.por}` : ''}: {correcao.motivo}. Os dados acima foram corrigidos depois das assinaturas;
+            {correcao.por ? ` por ${correcao.por}` : ''}: {correcao.motivo}.
+            {correcao.tipoAnterior && correcao.tipoAnterior !== tipo
+              ? <> <b>Tipo corrigido de “{MODELOS[correcao.tipoAnterior].rotulo}” para “{m.rotulo}”.</b></> : null}
+            {' '}Os dados acima foram corrigidos depois das assinaturas;
             as assinaturas são as da versão original ({numeroDoc(numero)}), colhidas nas datas indicadas.
           </div>
         )}
