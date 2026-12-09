@@ -23,11 +23,12 @@ import { PAPEL_LABEL } from '../lib/status'
 import {
   MODELOS, TIPOS_DOCUMENTO, aplicarClienteCrm, assinarNaTela, clientesDoCrm, formatarDocumento, guardarAssinatura,
   lerAssinaturaGuardada, nomeDoArquivo, type AssinaturaGuardada, apagarRascunho, lerRascunho, listarRascunhos,
-  numeroDoDocumento, retirarAssinatura, linhaPreenchida, corrigirDocumento, type LinhaEquipamento, salvarRascunho, type Rascunho, dadosDosCards, dadosVazios, dataHora, emitirDocumento, linhaVazia,
+  numeroDoDocumento, retirarAssinatura, linhaPreenchida, corrigirDocumento, tipoDaDemanda, type LinhaEquipamento, salvarRascunho, type Rascunho, dadosDosCards, dadosVazios, dataHora, emitirDocumento, linhaVazia,
   linkDeAssinatura, listarDocumentos, lerDocumento, marcarLancado, numeroDoc, textoDoWhatsApp, tipoDoCard,
   type AssinaturaPessoa, type ClienteCrm, type DadosDocumento, type DocumentoCampo, type TipoDocumento,
 } from '../lib/documentos'
-import type { Demanda } from '../lib/types'
+import type { Demanda, NovaDemanda } from '../lib/types'
+import { fmtData, hojeISO, normalizar } from '../lib/format'
 
 type Situacao = 'todos' | 'aguardando' | 'assinados' | 'a_lancar' | 'substituidos'
 
@@ -39,6 +40,7 @@ export function Documentos() {
   const alterar = busca.get('alterar')
   const rascunho = busca.get('rascunho')
   const corrigir = busca.get('corrigir')
+  const novoChamado = busca.get('chamado') === 'novo'
   const [lista, setLista] = useState<DocumentoCampo[] | null>(null)
   const [rascunhos, setRascunhos] = useState<Rascunho[]>([])
   const [falha, setFalha] = useState<string | null>(null)
@@ -54,6 +56,8 @@ export function Documentos() {
 
   const salvo = (id: string) => { carregar(); nav(`/documentos?ver=${id}`, { replace: true }) }
   if (novo) return <NovoDocumento lista={lista ?? []} onSalvo={salvo} onRascunho={carregar} />
+  if (novoChamado) return <NovoDocumento lista={lista ?? []} chamado onSalvo={salvo} onRascunho={carregar}
+    onChamado={() => { carregar(); nav('/documentos?aba=chamados', { replace: true }) }} />
   if (alterar || rascunho || corrigir) return <EditorCarregado alterar={alterar ?? corrigir} correcao={!!corrigir} rascunho={rascunho} lista={lista ?? []} onSalvo={salvo} onRascunho={carregar} />
   if (ver) return <DocumentoAberto id={ver} onMudou={carregar} />
   return <Lista lista={lista} rascunhos={rascunhos} falha={falha} onAtualizar={carregar} />
@@ -111,10 +115,18 @@ function EditorCarregado({ alterar, correcao, rascunho, lista, onSalvo, onRascun
 }
 
 // ---------------------------------------------------------------- lista
-function Lista({ lista, rascunhos, falha, onAtualizar }: { lista: DocumentoCampo[] | null; rascunhos: Rascunho[]; falha: string | null; onAtualizar(): void }) {
+function Lista({ lista, rascunhos: todosRascunhos, falha, onAtualizar }: { lista: DocumentoCampo[] | null; rascunhos: Rascunho[]; falha: string | null; onAtualizar(): void }) {
   const nav = useNavigate()
+  const [busca, setBusca] = useSearchParams()
   const { tecnicoPorId } = useData()
+  const { pode } = useAuth()
   const { toast, erro } = useToast()
+  // Chamados (0031): quem lança na Fila abre chamado. Na aba dele ficam os
+  // chamados; nos Rascunhos, só o formulário pela metade.
+  const podeChamado = pode('fila.lancar')
+  const aba = podeChamado && busca.get('aba') === 'chamados' ? 'chamados' : 'documentos'
+  const chamados = todosRascunhos.filter(r => r.chamado)
+  const rascunhos = podeChamado ? todosRascunhos.filter(r => !r.chamado) : todosRascunhos
   const [situacao, setSituacao] = useState<Situacao>('todos')
   const [termo, setTermo] = useState('')
 
@@ -160,11 +172,26 @@ function Lista({ lista, rascunhos, falha, onAtualizar }: { lista: DocumentoCampo
             Sisloc está fora do ar. Nossa assinatura e a do cliente, na tela ou por link.
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Botao onClick={onAtualizar}><RefreshCw size={14} />Atualizar</Botao>
+          {podeChamado && <Botao onClick={() => nav('/documentos?chamado=novo')}><Plus size={15} />Novo chamado</Botao>}
           <Botao variante="primario" onClick={() => nav('/documentos?novo=1')}><FilePlus2 size={15} />Novo documento</Botao>
         </div>
       </div>
+
+      {podeChamado && (
+        <div className="mt-4 flex gap-1 border-b border-slate-200">
+          {([['documentos', 'Documentos'], ['chamados', `Chamados · ${chamados.length}`]] as const).map(([k, r]) => (
+            <button key={k} onClick={() => setBusca(k === 'chamados' ? { aba: 'chamados' } : {})}
+              className={cx('toque -mb-px border-b-2 px-3 text-[13.5px] font-semibold transition',
+                aba === k ? 'border-brand-700 text-brand-800' : 'border-transparent text-slate-500 hover:text-slate-800')}>
+              {r}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {aba === 'chamados' ? <Chamados chamados={chamados} onAtualizar={onAtualizar} /> : (<>
 
       {falha && <p className="mt-4 rounded-lg bg-red-50 px-4 py-3 text-[13px] text-red-800 ring-1 ring-red-200">{falha}</p>}
 
@@ -227,6 +254,7 @@ function Lista({ lista, rascunhos, falha, onAtualizar }: { lista: DocumentoCampo
           ))}
         </ul>
       )}
+      </>)}
     </div>
   )
 }
@@ -239,11 +267,15 @@ function Situacao({ d }: { d: DocumentoCampo }) {
 }
 
 // ---------------------------------------------------------------- novo documento
-function NovoDocumento({ lista, onSalvo, onRascunho, inicial }: { lista: DocumentoCampo[]; onSalvo(id: string): void; onRascunho(): void; inicial?: Inicial }) {
+function NovoDocumento({ lista, onSalvo, onRascunho, inicial, chamado, onChamado }: {
+  lista: DocumentoCampo[]; onSalvo(id: string): void; onRascunho(): void; inicial?: Inicial
+  /** Abrir chamado (0031): vai para a Fila sem técnico, com o documento pronto como rascunho. */
+  chamado?: boolean; onChamado?(): void
+}) {
   const nav = useNavigate()
   const local = useLocation()
   const { usuario } = useAuth()
-  const { tecnicoPorId, tecnicos } = useData()
+  const { tecnicoPorId, tecnicos, clientes: clientesDoRoteiro, demandas, acoes } = useData()
   const { toast, erro } = useToast()
 
   // Os cards vêm do Meu roteiro pelo estado da navegação.
@@ -340,13 +372,63 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial }: { lista: Documen
   } else if (!dados.equipamentos.some(linhaPreenchida)) falta.push('ao menos um equipamento')
   const corrigindo = inicial?.correcao ?? null
   const [motivoCorrecao, setMotivoCorrecao] = useState('')
-  if (corrigindo) {
+  if (chamado) {
+    if (!dados.local.trim()) falta.push(`o ${m.rotuloLocal.toLowerCase()} (o bairro que o roteiro usa)`)
+  } else if (corrigindo) {
     if (!motivoCorrecao.trim()) falta.push('o motivo da correção')
   } else {
     if (!nosso.nome.trim()) falta.push('o nosso nome')
     if (!nossaPng) falta.push('a nossa assinatura')
     if (modoCliente === 'tela' && !cliente.nome.trim()) falta.push('o nome de quem assina pelo cliente')
     if (modoCliente === 'tela' && !clienteAss.png) falta.push('a assinatura do cliente')
+  }
+
+  // Chamado (0031): uma demanda por equipamento na FILA, sem técnico nem data,
+  // e o documento pronto como rascunho pendurado nelas. O PCM programa.
+  const abrirChamado = async () => {
+    if (falta.length) return
+    setSalvando(true)
+    try {
+      const n = normalizar(dados.cliente)
+      const cli = clientesDoRoteiro.find(c => normalizar(c.nome) === n || (c.apelidos ?? []).some(a => normalizar(a) === n))
+      const recado = [
+        m.manutencao && dados.relato ? `Relato: ${dados.relato}` : '',
+        m.troca && dados.relato ? `Defeito: ${dados.relato}` : '',
+        m.troca && (dados.retirados ?? []).some(linhaPreenchida)
+          ? `Recolher: ${(dados.retirados ?? []).filter(linhaPreenchida).map(e => [e.descricao, e.patrimonio].filter(Boolean).join(' ')).join(', ')}` : '',
+        dados.contato ? `Contato: ${dados.contato}${dados.fone_contato ? ' ' + dados.fone_contato : ''}` : '',
+        dados.observacoes,
+        `Chamado aberto em Documentos (${MODELOS[tipo].rotulo})`,
+      ].filter(Boolean).join(' · ')
+      const linhas: NovaDemanda[] = dados.equipamentos.filter(linhaPreenchida).map(e => ({
+        om: dados.referencia.trim() || null,
+        cliente_id: cli?.id ?? null,
+        cliente_nome: cli?.nome ?? (dados.cliente.trim().toUpperCase() || null),
+        local: dados.local.trim().toUpperCase() || null,
+        tipo: tipoDaDemanda(tipo),
+        equipamento_id: null,
+        equipamento_nome: e.descricao.trim().toUpperCase() || null,
+        patrimonio: e.patrimonio.trim() || null,
+        quantidade: Number(String(e.qtde).replace(',', '.')) || 1,
+        unidade: e.un || null,
+        tecnico_id: null, veiculo: null,
+        data_abertura: hojeISO(), data_planejada: null, data_reagendada: null,
+        observacao: recado.slice(0, 500) || null,
+        origem: 'COMERCIAL',
+      }))
+      const { criadas, duplicadas } = await acoes.lancar(linhas, demandas)
+      if (!criadas.length) throw new Error('Nada foi para a Fila: esses equipamentos já têm demanda aberta para este cliente.')
+      await acoes.aprenderCadastros(criadas, clientesDoRoteiro, []).catch(() => null)
+      const limpos: DadosDocumento = {
+        ...dados, equipamentos: dados.equipamentos.filter(linhaPreenchida),
+        retirados: m.troca ? (dados.retirados ?? []).filter(linhaPreenchida) : [],
+      }
+      await salvarRascunho({ tipo, dados: limpos, demandaId: criadas[0].id, tecnicoId: null, substituiId: null,
+        chamado: { demandaIds: criadas.map(c => c.id) } })
+      toast(`Chamado aberto: ${criadas.length} demanda(s) na Fila, esperando o PCM programar.`)
+      if (duplicadas.length) toast(`${duplicadas.length} equipamento(s) já tinham demanda aberta e não entraram de novo.`, 'info')
+      onChamado?.()
+    } catch (e) { erro(e) } finally { setSalvando(false) }
   }
 
   // Correção administrativa (0028): a revisão leva as assinaturas da original.
@@ -423,9 +505,15 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial }: { lista: Documen
     <div className="mx-auto max-w-3xl px-3 pb-32 pt-3 sm:px-4">
       <button onClick={() => nav(-1)} className="toque inline-flex items-center gap-1.5 text-[13px] font-semibold text-slate-500 hover:text-slate-800"><ArrowLeft size={15} />Voltar</button>
       <h1 className="mt-1 text-xl font-bold text-slate-900">
-        {corrigindo && inicial?.substitui ? `Corrigir ${inicial.substitui.rotulo} sem nova assinatura`
+        {chamado ? 'Novo chamado' : corrigindo && inicial?.substitui ? `Corrigir ${inicial.substitui.rotulo} sem nova assinatura`
           : inicial?.substitui ? `Alterar ${inicial.substitui.rotulo}` : rascunhoId ? 'Continuar o rascunho' : 'Novo documento'}
       </h1>
+      {chamado && (
+        <p className="mt-2 rounded-lg bg-brand-50 px-3 py-2.5 text-[12.5px] text-brand-900 ring-1 ring-brand-100">
+          O chamado vai para a <b>Fila do Roteiros</b> — uma demanda por equipamento, <b>sem técnico e sem data</b> — e fica esperando o
+          PCM programar no Planejamento. O documento já fica preenchido: quando cair no roteiro de um técnico, ele abre o card e só colhe as assinaturas.
+        </p>
+      )}
       {cards.length > 0 && <p className="text-[12.5px] text-slate-500">Preenchido a partir do card do roteiro — confira e complete.</p>}
       {corrigindo && inicial?.substitui && (
         <p className="mt-2 rounded-lg bg-orange-50 px-3 py-2.5 text-[12.5px] text-orange-900 ring-1 ring-orange-200">
@@ -440,7 +528,7 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial }: { lista: Documen
           não se apaga. O texto mudou: <b>o cliente assina de novo</b> (na tela ou pelo link novo).
         </p>
       )}
-      {!souTecnico && !corrigindo && (
+      {!souTecnico && !corrigindo && !chamado && (
         <div className="mt-3 rounded-xl bg-white p-3 shadow-sm ring-1 ring-slate-200">
           <Campo rotulo="Quem termina no celular (opcional)">
             <select value={tecnicoDestino} onChange={e => setTecnicoDestino(e.target.value)} className="campo">
@@ -569,7 +657,7 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial }: { lista: Documen
         )}
       </Bloco>
 
-      {corrigindo ? (
+      {chamado ? null : corrigindo ? (
         <Bloco titulo="5. Motivo da correção">
           <Input value={motivoCorrecao} onChange={e => setMotivoCorrecao(e.target.value)} maxLength={300}
             placeholder="Nome do cliente padronizado pelo CRM; equipamento esquecido incluído" />
@@ -648,7 +736,11 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial }: { lista: Documen
         <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-2">
           <span title={falta.join(', ')} className="min-w-0 flex-1 truncate text-[12px] text-slate-500">{falta.length ? `Falta ${falta.join(', ')}.` : 'Pronto para salvar.'}</span>
           <Botao type="button" onClick={() => setVendoPrevia(v => !v)}><Printer size={14} />{vendoPrevia ? 'Fechar a prévia' : 'Pré-visualizar'}</Botao>
-          {corrigindo ? (
+          {chamado ? (
+            <Botao type="button" variante="primario" disabled={!!falta.length || salvando} onClick={abrirChamado}>
+              <CheckCircle2 size={15} />{salvando ? 'Abrindo…' : 'Abrir chamado'}
+            </Botao>
+          ) : corrigindo ? (
             <Botao type="button" variante="sucesso" disabled={!!falta.length || salvando} onClick={salvarCorrecao}>
               <CheckCircle2 size={15} />{salvando ? 'Salvando…' : 'Salvar correção'}
             </Botao>
@@ -855,5 +947,66 @@ function ListaEquipamentos({ linhas, onChange }: { linhas: LinhaEquipamento[]; o
       ))}
       <Botao type="button" onClick={() => onChange([...linhas, linhaVazia()])}><Plus size={14} />Mais um equipamento</Botao>
     </div>
+  )
+}
+
+// ---------------------------------------------------------------- chamados (0031)
+/**
+ * Os chamados abertos: em branco até o PCM programar. A situação não é coluna:
+ * sai das demandas que o chamado abriu — sem técnico, programada para alguém,
+ * feita no roteiro (falta o documento) ou cancelada.
+ */
+function Chamados({ chamados, onAtualizar }: { chamados: Rascunho[]; onAtualizar(): void }) {
+  const nav = useNavigate()
+  const { demandas, tecnicoPorId } = useData()
+  const { toast, erro } = useToast()
+  const porId = useMemo(() => new Map(demandas.map(d => [d.id, d])), [demandas])
+
+  const situacao = (r: Rascunho): { texto: string; tom: string } => {
+    const ds = [...new Set([...(r.demanda_ids ?? []), r.demanda_id].filter(Boolean) as string[])].map(id => porId.get(id)).filter(Boolean) as Demanda[]
+    if (!ds.length) return { texto: 'Fora da Fila (concluída, arquivada ou excluída)', tom: 'bg-slate-100 text-slate-600 ring-slate-200' }
+    if (ds.every(d => d.status === 'CANCELADO')) return { texto: 'Cancelado no Roteiros', tom: 'bg-slate-100 text-slate-600 ring-slate-200' }
+    if (ds.every(d => d.status === 'FINALIZADO')) return { texto: 'Feito no roteiro — falta o documento', tom: 'bg-amber-50 text-amber-800 ring-amber-200' }
+    const prog = ds.find(d => d.tecnico_id && d.data_planejada)
+    if (prog) return { texto: `Programado: ${tecnicoPorId(prog.tecnico_id)?.nome ?? 'técnico'} · ${fmtData(prog.data_planejada!)}`, tom: 'bg-emerald-50 text-emerald-800 ring-emerald-200' }
+    return { texto: 'Aguardando programação', tom: 'bg-blue-50 text-blue-800 ring-blue-200' }
+  }
+
+  const excluir = async (r: Rascunho) => {
+    if (!window.confirm('Excluir o documento deste chamado? A demanda continua na Fila — se o chamado não vale mais, cancele lá também.')) return
+    try { await apagarRascunho(r.id); toast('Documento do chamado excluído.'); onAtualizar() } catch (e) { erro(e) }
+  }
+
+  if (!chamados.length) {
+    return (
+      <div className="mt-4">
+        <Vazio titulo="Nenhum chamado aberto" texto="Use “Novo chamado”: ele vai para a Fila do Roteiros, sem técnico, com o documento já preenchido para quem for programado." />
+      </div>
+    )
+  }
+  return (
+    <ul className="mt-4 space-y-2">
+      {chamados.map(r => {
+        const sit = situacao(r)
+        return (
+          <li key={r.id} className="flex flex-wrap items-center gap-2 rounded-xl bg-white px-4 py-3 shadow-sm ring-1 ring-slate-200">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-slate-600">{MODELOS[r.tipo].rotulo}</span>
+                <span className={cx('rounded-full px-2 py-0.5 text-[11px] font-bold ring-1', sit.tom)}>{sit.texto}</span>
+                <span className="ml-auto text-[11.5px] text-slate-400">aberto {dataHora(r.criado_em)}</span>
+              </div>
+              <div className="mt-1 truncate text-[14px] font-semibold text-slate-800">{r.dados.cliente || '—'}</div>
+              <div className="mt-0.5 truncate text-[12px] text-slate-500">
+                {r.dados.local && <>{r.dados.local} · </>}
+                {r.dados.equipamentos.map(e => [e.descricao, e.patrimonio].filter(Boolean).join(' ')).filter(Boolean).join(' · ')}
+              </div>
+            </div>
+            <Botao onClick={() => nav(`/documentos?rascunho=${r.id}`)}><PencilLine size={14} />Abrir o documento</Botao>
+            <Botao variante="perigo" onClick={() => excluir(r)}><Trash2 size={14} />Excluir</Botao>
+          </li>
+        )
+      })}
+    </ul>
   )
 }

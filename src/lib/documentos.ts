@@ -408,6 +408,10 @@ export interface Rascunho {
   id: string
   tipo: TipoDocumento
   demanda_id: string | null
+  /** 0031: é um CHAMADO — o pedido do escritório que já foi para a Fila. */
+  chamado?: boolean
+  /** 0031: as demandas que o chamado abriu na Fila (uma por equipamento). */
+  demanda_ids?: string[]
   tecnico_id: string | null
   substitui_id: string | null
   dados: DadosDocumento
@@ -440,11 +444,17 @@ export async function lerRascunho(id: string): Promise<Rascunho | null> {
 }
 
 /** Cria (sem id) ou regrava (com id) o rascunho. Devolve o id. */
-export async function salvarRascunho(r: { id?: string | null; tipo: TipoDocumento; dados: DadosDocumento; demandaId: string | null; tecnicoId: string | null; substituiId: string | null }): Promise<string> {
-  const linha = {
+export async function salvarRascunho(r: {
+  id?: string | null; tipo: TipoDocumento; dados: DadosDocumento; demandaId: string | null; tecnicoId: string | null; substituiId: string | null
+  /** 0031: o rascunho é o documento de um chamado, pendurado nestas demandas. */
+  chamado?: { demandaIds: string[] }
+}): Promise<string> {
+  const linha: Record<string, unknown> = {
     tipo: r.tipo, dados: r.dados, demanda_id: r.demandaId, tecnico_id: r.tecnicoId, substitui_id: r.substituiId,
     atualizado_em: new Date().toISOString(),
   }
+  // Só o chamado manda as colunas da 0031: o rascunho comum segue gravando sem ela.
+  if (r.chamado) { linha.chamado = true; linha.demanda_ids = r.chamado.demandaIds }
   const c = supa()
   if (!c) {
     if (r.id) { await db.update(RASCUNHOS, r.id, linha); return r.id }
@@ -670,4 +680,18 @@ export async function corrigirDocumento(originalId: string, dados: DadosDocument
     throw new Error((error.message ?? '').replace(/^.*?:\s*/, '') || 'Não foi possível corrigir.')
   }
   return data as string
+}
+
+// ---------------------------------------------------------------- o chamado (0031)
+/** O tipo da demanda que o chamado abre na Fila, pelo documento que ele vai levar. */
+export function tipoDaDemanda(t: TipoDocumento): Tipo {
+  switch (t) {
+    case 'MANUTENCAO_LOCAL': return 'MANUTENÇÃO'
+    case 'RETIRADA_MANUTENCAO': return 'RETIRADA PARA ORÇAMENTO'
+    case 'ENTRADA_MANUTENCAO': return 'RETIRADA PARA ORÇAMENTO'
+    case 'ENTREGA_POS_MANUTENCAO': return 'RETORNO AO CLIENTE'
+    case 'DEVOLUCAO': return 'DEVOLUÇÃO'
+    case 'TROCA': return 'TROCA'
+    case 'ENTREGA_LOCACAO': return 'LOCACAO'
+  }
 }
