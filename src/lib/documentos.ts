@@ -18,6 +18,8 @@ export interface LinhaEquipamento {
   codigo: string
   descricao: string
   patrimonio: string
+  /** Entrega de locação: o valor de UMA unidade no período, como foi digitado ("350,00"). */
+  valor?: string
 }
 
 /** O miolo do papel. Tudo texto: é o que foi escrito, não o que o cadastro diz hoje. */
@@ -46,6 +48,8 @@ export interface DadosDocumento {
   problema: string
   observacoes: string
   cidade: string
+  /** Entrega de locação: o período do valor (DIA, SEMANA, QUINZENA, MES). */
+  periodo?: PeriodoLocacao
 }
 
 export interface ModeloDocumento {
@@ -63,6 +67,8 @@ export interface ModeloDocumento {
   rotuloProblema?: string
   /** Troca (0027): dois quadros de equipamentos, o que vem e o que vai, e a declaração DEPOIS deles. */
   troca?: boolean
+  /** Entrega de locação: cada equipamento tem o valor, e o papel soma. */
+  valores?: boolean
 }
 
 export const MODELOS: Record<TipoDocumento, ModeloDocumento> = {
@@ -105,6 +111,7 @@ export const MODELOS: Record<TipoDocumento, ModeloDocumento> = {
     manutencao: null,
     nossoRotulo: 'Assinatura Nova Opção',
     clienteRotulo: 'Assinatura do Cliente',
+    valores: true,
   },
   // O "Comprovante de Substituição de Equipamentos" do Sisloc, texto do exemplo.
   TROCA: {
@@ -277,6 +284,10 @@ export interface DocumentoCampo {
   correcao_tipo_anterior?: TipoDocumento | null
   /** 0032: o PDF do contrato (só no tipo CONTRATO). */
   pdf_id?: string | null
+  /** 0033: excluído (aberto por engano) — quando, por quê e por quem. */
+  excluido_em?: string | null
+  excluido_motivo?: string | null
+  excluido_por?: string | null
 }
 
 export interface AssinaturaPessoa {
@@ -294,6 +305,7 @@ const COLUNAS_0026 = ', substitui_id, origem_id, numero_base, revisao, substitui
 const COLUNAS_0028 = ', correcao_motivo, correcao_por, correcao_em'
 const COLUNAS_0030 = ', correcao_tipo_anterior'
 const COLUNAS_0032 = ', pdf_id'
+const COLUNAS_0033 = ', excluido_em, excluido_motivo, excluido_por'
 const COLUNAS_LISTA =
   'id, numero, tipo, demanda_id, tecnico_id, dados, nosso_nome, nosso_cargo, nosso_assinou_em, link_token, criado_por, criado_em, ' +
   'cliente_nome, cliente_cargo, cliente_assinou_em, cliente_via, lancado_no_sisloc, lancado_em, lancado_observacao'
@@ -313,7 +325,8 @@ export async function listarDocumentos(): Promise<DocumentoCampo[]> {
   // as colunas dela, e a lista lê como antes em vez de quebrar.
   let data: unknown[] | null = null
   let error: { code?: string; message?: string } | null = null
-  for (const colunas of [COLUNAS_LISTA + COLUNAS_0026 + COLUNAS_0028 + COLUNAS_0030 + COLUNAS_0032,
+  for (const colunas of [COLUNAS_LISTA + COLUNAS_0026 + COLUNAS_0028 + COLUNAS_0030 + COLUNAS_0032 + COLUNAS_0033,
+    COLUNAS_LISTA + COLUNAS_0026 + COLUNAS_0028 + COLUNAS_0030 + COLUNAS_0032,
     COLUNAS_LISTA + COLUNAS_0026 + COLUNAS_0028 + COLUNAS_0030, COLUNAS_LISTA + COLUNAS_0026 + COLUNAS_0028,
     COLUNAS_LISTA + COLUNAS_0026, COLUNAS_LISTA]) {
     ;({ data, error } = await c.from('v_documentos_campo').select(colunas).order('criado_em', { ascending: false }).limit(500))
@@ -543,6 +556,8 @@ export interface DocumentoPeloLink {
   pdf?: string | null
   pdf_sha256?: string | null
   cliente_via?: 'tela' | 'link' | 'correcao' | null
+  /** 0033: excluído pela Nova Opção — o link não assina mais. */
+  excluido?: boolean
 }
 
 export async function documentoPeloLink(token: string): Promise<DocumentoPeloLink | null> {
@@ -800,4 +815,58 @@ export async function lerPdf(id: string): Promise<PdfGuardado | null> {
   const { data, error } = await c.from(PDFS).select('id, nome, pdf, sha256').eq('id', id).maybeSingle()
   if (error) erroDoBanco(error)
   return (data as PdfGuardado) ?? null
+}
+
+// ---------------------------------------------------------------- excluir (0033)
+/**
+ * Excluir o documento aberto por engano. Não apaga: grava quem, quando e por
+ * quê, e o documento sai das listas e do link. `excluir = false` desfaz.
+ */
+export async function excluirDocumento(documentoId: string, motivo: string, nome: string, excluir = true) {
+  const c = supa()
+  if (!c) {
+    await db.update('v_documentos_campo', documentoId, excluir
+      ? { excluido_em: new Date().toISOString(), excluido_motivo: motivo.trim(), excluido_por: nome }
+      : { excluido_em: null, excluido_motivo: null, excluido_por: null })
+    return
+  }
+  const { error } = await c.from('documentos_campo_exclusoes').insert({
+    documento_id: documentoId, excluido: excluir, motivo: motivo.trim(), excluido_nome: nome || null,
+  })
+  if (error) {
+    if (error.code === 'PGRST205' || error.code === '42P01') throw new Error('Para excluir documento, falta rodar a migração 0033 no Supabase.')
+    if (error.code === '42501') throw new Error('O documento que o cliente já assinou só o escritório exclui.')
+    if (error.code === '23514') throw new Error('Diga o motivo (ao menos 3 letras).')
+    erroDoBanco(error)
+  }
+}
+
+// ---------------------------------------------------------------- o valor da locação
+export type PeriodoLocacao = 'DIA' | 'SEMANA' | 'QUINZENA' | 'MES'
+export const PERIODOS: Record<PeriodoLocacao, string> = { DIA: 'por dia', SEMANA: 'por semana', QUINZENA: 'por quinzena', MES: 'por mês' }
+
+/** "1.234,56", "350", "R$ 80,5" → número; vazio ou ilegível → null. */
+export function valorEmNumero(v: string | null | undefined): number | null {
+  const t = String(v ?? '').replace(/[^\d.,-]/g, '')
+  if (!t) return null
+  // Com vírgula, ela é o decimal e o ponto é milhar. Sem vírgula, "2.500" e
+  // "1.200.000" são milhar (grupos de três); "350.50" é decimal.
+  const n = Number(t.includes(',') ? t.replace(/\./g, '').replace(',', '.')
+    : /^-?\d{1,3}(\.\d{3})+$/.test(t) ? t.replace(/\./g, '') : t)
+  return Number.isFinite(n) ? n : null
+}
+
+export const moeda = (n: number) => n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+
+/** O total de uma linha: quantidade × valor da unidade. Sem valor, null. */
+export function totalDaLinha(e: LinhaEquipamento): number | null {
+  const v = valorEmNumero(e.valor)
+  if (v == null) return null
+  return (valorEmNumero(e.qtde) ?? 1) * v
+}
+
+/** O total da locação no período: a soma das linhas com valor. Nenhuma com valor → null. */
+export function totalDaLocacao(linhas: LinhaEquipamento[]): number | null {
+  const ts = linhas.filter(linhaPreenchida).map(totalDaLinha).filter((x): x is number => x != null)
+  return ts.length ? ts.reduce((a, b) => a + b, 0) : null
 }

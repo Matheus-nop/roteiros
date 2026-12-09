@@ -4,7 +4,7 @@
 // E, no pé, o aviso de que foi gerado pelo aplicativo — é o que separa este
 // papel do que o Sisloc emitiria.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { EMPRESA, MODELOS, dataCurta, dataHora, dataPorExtenso, numeroDoc, type DadosDocumento, type LinhaEquipamento, type TipoDocumento } from '../lib/documentos'
+import { EMPRESA, MODELOS, PERIODOS, dataCurta, dataHora, dataPorExtenso, moeda, numeroDoc, totalDaLinha, totalDaLocacao, valorEmNumero, type DadosDocumento, type LinhaEquipamento, type PeriodoLocacao, type TipoDocumento } from '../lib/documentos'
 
 export interface Assinante {
   nome: string | null
@@ -156,7 +156,8 @@ export function FolhaDocumento({ tipo, numero, revisao, dados, nosso, cliente, e
             <div className={`border-b ${B} px-2 py-1.5 text-justify`}>{m.declaracao}</div>
           </>
         ) : (
-          <TabelaEquipamentos linhas={dados.equipamentos} minimo={mao ? (m.manutencao ? 4 : 8) : 0} />
+          <TabelaEquipamentos linhas={dados.equipamentos} minimo={mao ? (m.manutencao ? 4 : 8) : 0}
+            valores={m.valores ? { periodo: dados.periodo ?? 'MES', mao: !!mao } : undefined} />
         )}
 
         {/* manutenção ou observações */}
@@ -266,20 +267,27 @@ export function FolhaNaTela({ children }: { children: ReactNode }) {
 }
 
 /** Um quadro de equipamentos. Na troca, com título e o patrimônio em coluna própria. */
-function TabelaEquipamentos({ linhas, titulo, patrimonioAparte, minimo = 0 }: {
+function TabelaEquipamentos({ linhas, titulo, patrimonioAparte, minimo = 0, valores }: {
   linhas: LinhaEquipamento[]; titulo?: string; patrimonioAparte?: boolean
   /** À mão: completa com linhas vazias até este tanto, para escrever. */
   minimo?: number
+  /** Entrega de locação: o valor da unidade, o da linha e o total no período. */
+  valores?: { periodo: PeriodoLocacao; mao: boolean }
 }) {
   const preenchidas = linhas.filter(e => e.descricao.trim() || e.patrimonio.trim())
   const vazia: LinhaEquipamento = { qtde: '', un: '', codigo: '', descricao: '', patrimonio: '' }
   const eqs = minimo > preenchidas.length ? [...preenchidas, ...Array.from({ length: minimo - preenchidas.length }, () => vazia)] : preenchidas
   const alta = minimo > 0
+  const total = valores ? totalDaLocacao(preenchidas) : null
+  // Sem valor digitado em nenhuma linha, o papel digital não mostra as colunas;
+  // à mão, mostra sempre — é para escrever.
+  const comValor = !!valores && (valores.mao || total != null)
+  const colunas = (patrimonioAparte ? 5 : 4) + (comValor ? 2 : 0)
   return (
     <table className={`w-full border-b ${B} text-[11px]`}>
       <thead>
         {titulo && (
-          <tr><th colSpan={patrimonioAparte ? 5 : 4} className="px-2 pt-1.5 text-left text-[10.5px] font-extrabold tracking-[0.04em]">{titulo}</th></tr>
+          <tr><th colSpan={colunas} className="px-2 pt-1.5 text-left text-[10.5px] font-extrabold tracking-[0.04em]">{titulo}</th></tr>
         )}
         <tr className="text-left">
           <th className="w-[14mm] px-2 py-1 text-center">Qtde.</th>
@@ -287,6 +295,8 @@ function TabelaEquipamentos({ linhas, titulo, patrimonioAparte, minimo = 0 }: {
           <th className="w-[18mm] px-1 py-1 text-center">Código</th>
           <th className="px-2 py-1">Equipamentos</th>
           {patrimonioAparte && <th className="w-[32mm] px-2 py-1">Patrimônio</th>}
+          {comValor && <th className="w-[24mm] px-2 py-1 text-right">Valor unit.</th>}
+          {comValor && <th className="w-[26mm] px-2 py-1 text-right">Total</th>}
         </tr>
       </thead>
       <tbody>
@@ -297,8 +307,16 @@ function TabelaEquipamentos({ linhas, titulo, patrimonioAparte, minimo = 0 }: {
             <td className="px-1 py-1 text-center">{e.codigo}</td>
             <td className="px-2 py-1 uppercase tracking-wide">{patrimonioAparte ? e.descricao : [e.descricao, e.patrimonio].filter(Boolean).join('  ')}</td>
             {patrimonioAparte && <td className="px-2 py-1 font-semibold tracking-wide">{e.patrimonio}</td>}
+            {comValor && <td className="px-2 py-1 text-right tabular-nums">{valorEmNumero(e.valor) != null ? moeda(valorEmNumero(e.valor)!) : ''}</td>}
+            {comValor && <td className="px-2 py-1 text-right tabular-nums">{totalDaLinha(e) != null ? moeda(totalDaLinha(e)!) : ''}</td>}
           </tr>
         ))}
+        {comValor && valores && (
+          <tr className={`border-t ${B} font-extrabold`}>
+            <td colSpan={colunas - 1} className="px-2 py-1 text-right tracking-[0.04em]">TOTAL DA LOCAÇÃO ({PERIODOS[valores.periodo].toUpperCase()})</td>
+            <td className="px-2 py-1 text-right tabular-nums">{total != null ? moeda(total) : 'R$'}</td>
+          </tr>
+        )}
       </tbody>
     </table>
   )
