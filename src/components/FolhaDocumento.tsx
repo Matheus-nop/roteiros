@@ -4,7 +4,7 @@
 // E, no pé, o aviso de que foi gerado pelo aplicativo — é o que separa este
 // papel do que o Sisloc emitiria.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { EMPRESA, MODELOS, dataCurta, dataHora, dataPorExtenso, numeroDoc, type DadosDocumento, type TipoDocumento } from '../lib/documentos'
+import { EMPRESA, MODELOS, dataCurta, dataHora, dataPorExtenso, numeroDoc, type DadosDocumento, type LinhaEquipamento, type TipoDocumento } from '../lib/documentos'
 
 export interface Assinante {
   nome: string | null
@@ -58,7 +58,6 @@ export function FolhaDocumento({ tipo, numero, revisao, dados, nosso, cliente, e
   rascunho?: boolean
 }) {
   const m = MODELOS[tipo]
-  const eqs = dados.equipamentos.filter(e => e.descricao.trim() || e.patrimonio.trim())
   const quando = emitidoEm ?? new Date().toISOString()
 
   return (
@@ -109,35 +108,25 @@ export function FolhaDocumento({ tipo, numero, revisao, dados, nosso, cliente, e
           {dados.obra && <Linha rotulo="Obra" larga>{dados.obra}</Linha>}
           <Linha rotulo="Contato">{dados.contato}</Linha>
           <Linha rotulo="Fone Contato">{dados.fone_contato}</Linha>
+          {m.troca && dados.vendedor && <Linha rotulo="Vendedor" larga>{dados.vendedor}</Linha>}
         </div>
 
         {dados.contrato && (
           <div className={`border-b ${B} px-2 py-1 text-[11.5px] font-extrabold tracking-[0.08em]`}>CONTRATO DE LOCAÇÃO: {dados.contrato}</div>
         )}
 
-        <div className={`border-b ${B} px-2 py-1.5`}>{m.declaracao}</div>
+        {!m.troca && <div className={`border-b ${B} px-2 py-1.5`}>{m.declaracao}</div>}
 
-        {/* equipamentos */}
-        <table className={`w-full border-b ${B} text-[11px]`}>
-          <thead>
-            <tr className="text-left">
-              <th className="w-[14mm] px-2 py-1 text-center">Qtde.</th>
-              <th className="w-[12mm] px-1 py-1 text-center">Un.</th>
-              <th className="w-[18mm] px-1 py-1 text-center">Código</th>
-              <th className="px-2 py-1">Equipamentos</th>
-            </tr>
-          </thead>
-          <tbody>
-            {(eqs.length ? eqs : [{ qtde: '', un: '', codigo: '', descricao: '', patrimonio: '' }]).map((e, i) => (
-              <tr key={i} className={`border-t ${B}`}>
-                <td className="px-2 py-1 text-center">{e.qtde}</td>
-                <td className="px-1 py-1 text-center">{e.un}</td>
-                <td className="px-1 py-1 text-center">{e.codigo}</td>
-                <td className="px-2 py-1 uppercase tracking-wide">{[e.descricao, e.patrimonio].filter(Boolean).join('  ')}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        {m.troca ? (
+          <>
+            <div className={`border-b ${B} px-2 py-1 text-[11px] font-extrabold tracking-[0.04em]`}>EQUIPAMENTOS QUE ESTÃO SENDO SUBSTITUÍDOS:</div>
+            <TabelaEquipamentos titulo="Que está VINDO — devolvido pelo cliente" linhas={dados.retirados ?? []} patrimonioAparte />
+            <TabelaEquipamentos titulo="Que está INDO — enviado ao cliente" linhas={dados.equipamentos} patrimonioAparte />
+            <div className={`border-b ${B} px-2 py-1.5 text-justify`}>{m.declaracao}</div>
+          </>
+        ) : (
+          <TabelaEquipamentos linhas={dados.equipamentos} />
+        )}
 
         {/* manutenção ou observações */}
         <div className={`min-h-[18mm] border-b ${B} px-2 py-1.5`}>
@@ -148,7 +137,10 @@ export function FolhaDocumento({ tipo, numero, revisao, dados, nosso, cliente, e
               <div><b>Observações Técnicas:</b> {dados.observacoes}</div>
             </div>
           ) : (
-            <div><b>Observações:</b> <span className="whitespace-pre-wrap uppercase">{dados.observacoes}</span></div>
+            <>
+              <div><b>Observações:</b> <span className="whitespace-pre-wrap uppercase">{dados.observacoes}</span></div>
+              {m.troca && dados.relato && <div className="mt-0.5"><b>Defeito reclamado:</b> {dados.relato}</div>}
+            </>
           )}
         </div>
 
@@ -199,5 +191,38 @@ export function FolhaNaTela({ children }: { children: ReactNode }) {
     <div ref={ref} className="overflow-hidden rounded-xl bg-slate-200/60 p-1 sm:p-4">
       <div style={{ zoom }}>{children}</div>
     </div>
+  )
+}
+
+/** Um quadro de equipamentos. Na troca, com título e o patrimônio em coluna própria. */
+function TabelaEquipamentos({ linhas, titulo, patrimonioAparte }: { linhas: LinhaEquipamento[]; titulo?: string; patrimonioAparte?: boolean }) {
+  const eqs = linhas.filter(e => e.descricao.trim() || e.patrimonio.trim())
+  const vazia: LinhaEquipamento = { qtde: '', un: '', codigo: '', descricao: '', patrimonio: '' }
+  return (
+    <table className={`w-full border-b ${B} text-[11px]`}>
+      <thead>
+        {titulo && (
+          <tr><th colSpan={patrimonioAparte ? 5 : 4} className="px-2 pt-1.5 text-left text-[10.5px] font-extrabold tracking-[0.04em]">{titulo}</th></tr>
+        )}
+        <tr className="text-left">
+          <th className="w-[14mm] px-2 py-1 text-center">Qtde.</th>
+          <th className="w-[12mm] px-1 py-1 text-center">Un.</th>
+          <th className="w-[18mm] px-1 py-1 text-center">Código</th>
+          <th className="px-2 py-1">Equipamentos</th>
+          {patrimonioAparte && <th className="w-[32mm] px-2 py-1">Patrimônio</th>}
+        </tr>
+      </thead>
+      <tbody>
+        {(eqs.length ? eqs : [vazia]).map((e, i) => (
+          <tr key={i} className={`border-t ${B}`}>
+            <td className="px-2 py-1 text-center">{e.qtde}</td>
+            <td className="px-1 py-1 text-center">{e.un}</td>
+            <td className="px-1 py-1 text-center">{e.codigo}</td>
+            <td className="px-2 py-1 uppercase tracking-wide">{patrimonioAparte ? e.descricao : [e.descricao, e.patrimonio].filter(Boolean).join('  ')}</td>
+            {patrimonioAparte && <td className="px-2 py-1 font-semibold tracking-wide">{e.patrimonio}</td>}
+          </tr>
+        ))}
+      </tbody>
+    </table>
   )
 }

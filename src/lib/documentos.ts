@@ -9,7 +9,7 @@ import { db } from './index'
 import type { SupabaseDb } from './supabaseDb'
 import type { Demanda, Tipo } from './types'
 
-export type TipoDocumento = 'DEVOLUCAO' | 'MANUTENCAO_LOCAL' | 'RETIRADA_MANUTENCAO' | 'ENTREGA_LOCACAO'
+export type TipoDocumento = 'DEVOLUCAO' | 'MANUTENCAO_LOCAL' | 'RETIRADA_MANUTENCAO' | 'ENTREGA_LOCACAO' | 'TROCA'
 
 export interface LinhaEquipamento {
   qtde: string
@@ -35,7 +35,12 @@ export interface DadosDocumento {
   obra: string
   contato: string
   fone_contato: string
+  /** Na troca, o que VAI para o cliente; nos outros, os equipamentos do papel. */
   equipamentos: LinhaEquipamento[]
+  /** Só na troca (0027): o que VEM do cliente — o devolvido. */
+  retirados?: LinhaEquipamento[]
+  /** Na troca: quem vendeu (o Sisloc imprime). */
+  vendedor?: string
   relato: string
   problema: string
   observacoes: string
@@ -53,6 +58,8 @@ export interface ModeloDocumento {
   manutencao: string | null
   nossoRotulo: string
   clienteRotulo: string
+  /** Troca (0027): dois quadros de equipamentos, o que vem e o que vai, e a declaração DEPOIS deles. */
+  troca?: boolean
 }
 
 export const MODELOS: Record<TipoDocumento, ModeloDocumento> = {
@@ -96,6 +103,18 @@ export const MODELOS: Record<TipoDocumento, ModeloDocumento> = {
     nossoRotulo: 'Assinatura Nova Opção',
     clienteRotulo: 'Assinatura do Cliente',
   },
+  // O "Comprovante de Substituição de Equipamentos" do Sisloc, texto do exemplo.
+  TROCA: {
+    rotulo: 'Troca',
+    titulo: 'COMPROVANTE DE SUBSTITUIÇÃO DE EQUIPAMENTOS',
+    rotuloReferencia: 'CONTRATO',
+    declaracao: 'Declaro ter recebido o equipamento acima, tê-lo testado e aprovado e que o mesmo se encontra em perfeito estado de limpeza, segurança e funcionamento. Declaro ainda, entender de sua correta utilização, pelo que me obrigo a devolvê-lo em idênticas condições de limpeza, segurança e funcionamento ao final desta locação.',
+    rotuloLocal: 'Local Retirada',
+    manutencao: null,
+    nossoRotulo: 'Assinatura do Técnico',
+    clienteRotulo: 'Assinatura do Cliente',
+    troca: true,
+  },
 }
 
 export const TIPOS_DOCUMENTO = Object.keys(MODELOS) as TipoDocumento[]
@@ -103,6 +122,7 @@ export const TIPOS_DOCUMENTO = Object.keys(MODELOS) as TipoDocumento[]
 /** O documento que o card pede, pelo tipo da demanda. */
 export function tipoDoCard(tipo: Tipo | string | null | undefined): TipoDocumento {
   const t = String(tipo ?? '').toUpperCase()
+  if (t === 'TROCA') return 'TROCA'
   if (t.startsWith('MANUTEN')) return 'MANUTENCAO_LOCAL'
   if (t.includes('ORÇAMENTO') || t.includes('ORCAMENTO') || t === 'RETORNO') return 'RETIRADA_MANUTENCAO'
   if (t === 'DEVOLUÇÃO' || t === 'DEVOLUCAO' || t === 'RETIRADA') return 'DEVOLUCAO'
@@ -122,7 +142,7 @@ export const linhaVazia = (): LinhaEquipamento => ({ qtde: '1', un: 'un', codigo
 export function dadosVazios(): DadosDocumento {
   return {
     referencia: '', contrato: '', data_prevista: '', cliente: '', endereco: '', cnpj: '', fone: '',
-    local: '', obra: '', contato: '', fone_contato: '', equipamentos: [linhaVazia()],
+    local: '', obra: '', contato: '', fone_contato: '', equipamentos: [linhaVazia()], retirados: [linhaVazia()], vendedor: '',
     relato: '', problema: '', observacoes: '', cidade: 'NOVA IGUAÇU',
   }
 }
@@ -569,3 +589,6 @@ export async function guardarAssinatura(a: AssinaturaGuardada): Promise<void> {
 /** O nome do PDF. Sem acento: com "ç" ou "ã" o navegador descarta o nome e salva como "download". */
 export const nomeDoArquivo = (doc: { numero: number | null; numero_base?: number | null; revisao?: number | null; tipo: TipoDocumento; dados: DadosDocumento }) =>
   `${numeroDoc(doc.numero_base ?? doc.numero, doc.revisao)} ${MODELOS[doc.tipo].rotulo} ${doc.dados.cliente}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 90) + '.pdf'
+
+/** A linha que conta: tem equipamento ou patrimônio escrito. */
+export const linhaPreenchida = (e: LinhaEquipamento) => !!(e.descricao.trim() || e.patrimonio.trim())
