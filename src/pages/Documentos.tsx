@@ -8,7 +8,7 @@
 // Duas assinaturas: a nossa, de quem emite, sempre na tela; a do cliente, na
 // tela na hora ou pelo link, que ele abre no celular sem login. Assinado, não
 // se edita — errou, faz outro.
-import { Eraser, PencilLine, Save, AlertTriangle, ArrowLeft, Building2, CheckCircle2, Copy, FilePlus2, FileSignature, Link2, MessageCircle, Plus, Printer, RefreshCw, Trash2, Undo2 } from 'lucide-react'
+import { Eraser, Eye, PencilLine, Save, AlertTriangle, ArrowLeft, Building2, CheckCircle2, Copy, FilePlus2, FileSignature, Link2, MessageCircle, Plus, Printer, RefreshCw, Trash2, Undo2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuth'
@@ -42,6 +42,7 @@ export function Documentos() {
   const rascunho = busca.get('rascunho')
   const corrigir = busca.get('corrigir')
   const novoChamado = busca.get('chamado') === 'novo'
+  const branco = busca.get('branco')
   const [lista, setLista] = useState<DocumentoCampo[] | null>(null)
   const [rascunhos, setRascunhos] = useState<Rascunho[]>([])
   const [falha, setFalha] = useState<string | null>(null)
@@ -56,6 +57,7 @@ export function Documentos() {
   useEffect(() => { const t = setInterval(carregar, 20000); return () => clearInterval(t) }, [carregar])
 
   const salvo = (id: string) => { carregar(); nav(`/documentos?ver=${id}`, { replace: true }) }
+  if (branco) return <EmBranco tipoInicial={TIPOS_DOCUMENTO.includes(branco as TipoDocumento) ? branco as TipoDocumento : 'ENTREGA_LOCACAO'} />
   if (novo) return <NovoDocumento lista={lista ?? []} onSalvo={salvo} onRascunho={carregar} />
   if (novoChamado) return <NovoDocumento key={busca.get('tipo') ?? ''} lista={lista ?? []} chamado
     tipoChamado={tipoDoChamadoPedido(busca.get('tipo'))} onSalvo={salvo} onRascunho={carregar}
@@ -176,6 +178,7 @@ function Lista({ lista, rascunhos: todosRascunhos, falha, onAtualizar }: { lista
         </div>
         <div className="flex flex-wrap gap-2">
           <Botao onClick={onAtualizar}><RefreshCw size={14} />Atualizar</Botao>
+          <Botao onClick={() => nav('/documentos?branco=1')} title="O papel para preencher à mão, quando nem o aplicativo dá"><Printer size={14} />Imprimir em branco</Botao>
           {podeChamado && <Botao onClick={() => nav('/documentos?chamado=novo')}><Plus size={15} />Novo chamado</Botao>}
           <Botao variante="primario" onClick={() => nav('/documentos?novo=1')}><FilePlus2 size={15} />Novo documento</Botao>
         </div>
@@ -496,6 +499,7 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial, chamado, tipoChama
   }
 
   const [vendoPrevia, setVendoPrevia] = useState(false)
+  const { imprimir } = usePrint()
   const folhaPrevia = corrigindo ? (
     <FolhaDocumento tipo={tipo} numero={null} dados={dados} emitidoEm={null} rascunho nosso={corrigindo.nosso} cliente={corrigindo.cliente}
       correcao={{ motivo: motivoCorrecao || '…', por: usuario?.perfil.nome ?? null, em: new Date().toISOString(), tipoAnterior: corrigindo.tipoOriginal }} />
@@ -773,7 +777,14 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial, chamado, tipoChama
       <div className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 px-3 py-2.5 pb-[calc(0.625rem+var(--safe-bottom))] backdrop-blur print:hidden">
         <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-2">
           <span title={falta.join(', ')} className="min-w-0 flex-1 truncate text-[12px] text-slate-500">{falta.length ? `Falta ${falta.join(', ')}.` : 'Pronto para salvar.'}</span>
-          <Botao type="button" onClick={() => setVendoPrevia(v => !v)}><Printer size={14} />{vendoPrevia ? 'Fechar a prévia' : 'Pré-visualizar'}</Botao>
+          <Botao type="button" onClick={() => setVendoPrevia(v => !v)}><Eye size={14} />{vendoPrevia ? 'Fechar a prévia' : 'Pré-visualizar'}</Botao>
+          {!corrigindo && (
+            <Botao type="button" title="Imprime o que já está preenchido; o que falta sai em branco, para completar à mão" onClick={() => imprimir(
+              <FolhaDocumento mao tipo={tipo} numero={null} dados={dados} emitidoEm={null}
+                nosso={{ nome: chamado ? null : nosso.nome || null, cargo: chamado ? null : nosso.cargo || null, documento: chamado ? null : nosso.documento || null, assinatura: null, em: null }}
+                cliente={{ nome: null, cargo: null, documento: null, assinatura: null, em: null }} />,
+            )}><Printer size={14} />Imprimir</Botao>
+          )}
           {chamado ? (
             <Botao type="button" variante="primario" disabled={!!falta.length || salvando} onClick={abrirChamado}>
               <CheckCircle2 size={15} />{salvando ? 'Abrindo…' : 'Abrir chamado'}
@@ -1060,5 +1071,46 @@ function Chamados({ chamados, onAtualizar }: { chamados: Rascunho[]; onAtualizar
       })}
     </ul>
     </>
+  )
+}
+
+// ---------------------------------------------------------------- o papel em branco
+/**
+ * O documento impresso em branco, para preencher à mão: quando o Sisloc está
+ * fora e o celular também não ajuda (sem bateria, sem sinal). Escolhe-se o
+ * tipo, imprime-se ou sai em PDF. Não grava nada — o papel preenchido se lança
+ * no Sisloc quando ele voltar.
+ */
+function EmBranco({ tipoInicial }: { tipoInicial: TipoDocumento }) {
+  const nav = useNavigate()
+  const { imprimir } = usePrint()
+  const [tipo, setTipo] = useState<TipoDocumento>(tipoInicial)
+  const ninguem = { nome: null, cargo: null, documento: null, assinatura: null, em: null }
+  const folha = <FolhaDocumento mao tipo={tipo} numero={null} dados={{ ...dadosVazios(), cidade: '' }} emitidoEm={null} nosso={ninguem} cliente={ninguem} />
+  const nome = `Em branco ${MODELOS[tipo].rotulo}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '') + '.pdf'
+  return (
+    <div className="mx-auto max-w-5xl px-3 pb-16 pt-3 sm:px-4">
+      <button onClick={() => nav('/documentos')} className="toque inline-flex items-center gap-1.5 text-[13px] font-semibold text-slate-500 hover:text-slate-800"><ArrowLeft size={15} />Documentos</button>
+      <h1 className="mt-1 text-xl font-bold text-slate-900">Imprimir em branco</h1>
+      <p className="mt-0.5 max-w-2xl text-[13px] text-slate-500">
+        O papel para preencher à mão e assinar à caneta. Não grava nada no aplicativo: o preenchido se lança no Sisloc quando ele voltar.
+      </p>
+      <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {TIPOS_DOCUMENTO.map(t => (
+          <button key={t} type="button" onClick={() => setTipo(t)}
+            className={cx('toque rounded-xl px-3 py-2 text-left text-[13px] font-bold ring-1 transition',
+              tipo === t ? 'bg-brand-700 text-white ring-brand-700' : 'bg-white text-slate-700 ring-slate-200 hover:bg-slate-50')}>
+            {MODELOS[t].rotulo}
+          </button>
+        ))}
+      </div>
+      <div className="mt-3 flex flex-wrap gap-2 print:hidden">
+        <Botao variante="primario" onClick={() => imprimir(folha)}><Printer size={14} />Imprimir</Botao>
+        <BotoesPdf folha={folha} nome={nome} chave={tipo} texto={`${MODELOS[tipo].titulo} — em branco`} />
+      </div>
+      <section className="mt-4">
+        <FolhaNaTela>{folha}</FolhaNaTela>
+      </section>
+    </div>
   )
 }

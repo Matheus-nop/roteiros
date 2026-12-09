@@ -16,36 +16,53 @@ export interface Assinante {
 
 const B = 'border-[#555]'
 
-function Linha({ rotulo, children, larga }: { rotulo: string; children: ReactNode; larga?: boolean }) {
+/** O espaço de escrever à caneta, na folha impressa para preencher à mão. */
+function Traco({ className = '' }: { className?: string }) {
+  return <span className={`inline-block min-h-[5.5mm] flex-1 border-b border-dotted border-[#666] ${className}`} />
+}
+
+function Linha({ rotulo, children, larga, mao }: { rotulo: string; children: ReactNode; larga?: boolean; mao?: boolean }) {
   return (
-    <div className={larga ? 'col-span-2 flex gap-2' : 'flex gap-2'}>
+    <div className={(larga ? 'col-span-2 ' : '') + (mao ? 'flex items-end gap-2' : 'flex gap-2')}>
       <span className="w-[27mm] shrink-0 font-bold">{rotulo}:</span>
-      <span className="min-w-0 flex-1 uppercase tracking-wide">{children || ''}</span>
+      {mao && !children ? <Traco /> : <span className="min-w-0 flex-1 uppercase tracking-wide">{children || ''}</span>}
     </div>
   )
 }
 
-function Assinatura({ titulo, p, emissor }: { titulo: string; p: Assinante; emissor?: boolean }) {
+function Assinatura({ titulo, p, emissor, mao }: { titulo: string; p: Assinante; emissor?: boolean; mao?: boolean }) {
+  const campo = (rotulo: string, v: string | null | undefined) => mao
+    ? <div className="flex items-end gap-1 text-left">{rotulo}: {v ? <span>{v}</span> : <Traco />}</div>
+    : <div>{rotulo}: {v || '—'}</div>
   return (
     <div className="flex flex-col items-center text-center text-[10.5px]">
       <span className="mb-1">{titulo}</span>
-      <div className="flex h-[24mm] w-full items-end justify-center">
-        {p.assinatura
+      <div className={`flex ${mao ? 'h-[13mm]' : 'h-[24mm]'} w-full items-end justify-center`}>
+        {p.assinatura && !mao
           ? <img src={p.assinatura} alt={`Assinatura de ${p.nome ?? ''}`} className="max-h-[24mm] max-w-[70mm] object-contain" />
-          : <span className="mb-2 text-[9.5px] italic text-[#94a3b8]">{emissor ? '' : 'aguardando a assinatura'}</span>}
+          : <span className="mb-2 text-[9.5px] italic text-[#94a3b8]">{emissor || mao ? '' : 'aguardando a assinatura'}</span>}
       </div>
       <div className="mt-1 w-[72mm] border-t border-[#000000]" />
-      <div className="mt-1 leading-[1.45]">
-        <div>Cargo: {p.cargo || '—'}</div>
-        <div>Nome: {p.nome || '—'}</div>
-        <div>Documento: {p.documento || '—'}</div>
-        <div>Data da Ass.: {p.em ? dataHora(p.em) : '—'}</div>
-      </div>
+      {mao ? (
+        <div className="mt-1 grid w-[84mm] grid-cols-2 gap-x-2 gap-y-1 leading-[1.45]">
+          {campo('Nome', p.nome)}
+          {campo('Doc.', p.documento)}
+          {campo('Cargo', p.cargo)}
+          {campo('Data', null)}
+        </div>
+      ) : (
+        <div className="mt-1 leading-[1.45]">
+          {campo('Cargo', p.cargo)}
+          {campo('Nome', p.nome)}
+          {campo('Documento', p.documento)}
+          {campo('Data da Ass.', p.em ? dataHora(p.em) : null)}
+        </div>
+      )}
     </div>
   )
 }
 
-export function FolhaDocumento({ tipo, numero, revisao, dados, nosso, cliente, emitidoEm, rascunho, correcao }: {
+export function FolhaDocumento({ tipo, numero, revisao, dados, nosso, cliente, emitidoEm, rascunho, correcao, mao }: {
   tipo: TipoDocumento
   numero: number | null
   /** A revisão (0026): alterar mantém o número e soma "rev. 1". */
@@ -58,9 +75,19 @@ export function FolhaDocumento({ tipo, numero, revisao, dados, nosso, cliente, e
   rascunho?: boolean
   /** Correção administrativa (0028): os dados mudaram, as assinaturas são as da original. */
   correcao?: { motivo: string; por: string | null; em: string | null; tipoAnterior?: TipoDocumento | null } | null
+  /**
+   * Para preencher à mão: o papel impresso em branco (ou com o que já se
+   * sabe), para quando nem o aplicativo dá. O que falta vira linha de
+   * escrever, a tabela ganha linhas vazias e as assinaturas são de caneta.
+   */
+  mao?: boolean
 }) {
   const m = MODELOS[tipo]
   const quando = emitidoEm ?? new Date().toISOString()
+  // Texto que, à mão, vira o espaço de escrever.
+  const texto = (v: string | null | undefined, linhas = 1) => v
+    ? <span className="whitespace-pre-wrap uppercase">{v}</span>
+    : mao ? <span className="flex flex-col gap-1">{Array.from({ length: linhas }, (_, i) => <Traco key={i} className="w-full" />)}</span> : null
 
   return (
     <div className="folha-documento mx-auto w-[194mm] bg-[#ffffff] font-sans text-[11px] leading-snug text-[#000000] [color-scheme:light]" style={{ breakInside: 'avoid' }}>
@@ -85,12 +112,12 @@ export function FolhaDocumento({ tipo, numero, revisao, dados, nosso, cliente, e
           <div className={`flex w-[38mm] shrink-0 flex-col border-l ${B} text-center`}>
             <div className={`flex-1 border-b ${B} px-1 py-1.5`}>
               <div className="text-[10px] font-extrabold tracking-[0.14em]">COMPROVANTE</div>
-              <div className="text-[11px]">{numeroDoc(numero)}</div>
+              <div className="text-[11px]">{mao && !numero ? <span className="text-[9px] italic">preenchido à mão</span> : numeroDoc(numero)}</div>
               {revisao ? <div className="text-[9.5px] font-bold">Revisão {revisao}</div> : null}
             </div>
             <div className="flex-1 px-1 py-1.5">
               <div className="text-[10px] font-extrabold tracking-[0.14em]">{m.rotuloReferencia}</div>
-              <div className="text-[11px]">{dados.referencia || '—'}</div>
+              <div className="text-[11px]">{dados.referencia || (mao ? <span className="mx-auto mt-1 block h-[5mm] w-[28mm] border-b border-dotted border-[#666]" /> : '—')}</div>
             </div>
           </div>
         </div>
@@ -99,22 +126,24 @@ export function FolhaDocumento({ tipo, numero, revisao, dados, nosso, cliente, e
         <div className={`border-b ${B} py-1 text-center text-[13px] font-extrabold tracking-[0.06em]`}>{m.titulo}</div>
 
         {/* quadro do cliente */}
-        <div className={`grid grid-cols-2 gap-x-4 gap-y-0.5 border-b ${B} px-2 py-1.5`}>
-          <Linha rotulo="Data Prevista">{dataCurta(dados.data_prevista)}</Linha>
-          <Linha rotulo="Data Emissão">{dataHora(quando)}</Linha>
-          <Linha rotulo="Cliente" larga>{dados.cliente}</Linha>
-          <Linha rotulo="Endereço" larga>{dados.endereco}</Linha>
-          <Linha rotulo="CNPJ">{dados.cnpj}</Linha>
-          <Linha rotulo="Fone">{dados.fone}</Linha>
-          <Linha rotulo={m.rotuloLocal} larga>{dados.local}</Linha>
-          {dados.obra && <Linha rotulo="Obra" larga>{dados.obra}</Linha>}
-          <Linha rotulo="Contato">{dados.contato}</Linha>
-          <Linha rotulo="Fone Contato">{dados.fone_contato}</Linha>
-          {m.troca && dados.vendedor && <Linha rotulo="Vendedor" larga>{dados.vendedor}</Linha>}
+        <div className={`grid grid-cols-2 gap-x-4 border-b ${B} px-2 py-1.5 ${mao ? 'gap-y-1' : 'gap-y-0.5'}`}>
+          <Linha mao={mao} rotulo="Data Prevista">{dataCurta(dados.data_prevista)}</Linha>
+          <Linha mao={mao} rotulo="Data Emissão">{emitidoEm || !mao ? dataHora(quando) : ''}</Linha>
+          <Linha mao={mao} rotulo="Cliente" larga>{dados.cliente}</Linha>
+          <Linha mao={mao} rotulo="Endereço" larga>{dados.endereco}</Linha>
+          <Linha mao={mao} rotulo="CNPJ">{dados.cnpj}</Linha>
+          <Linha mao={mao} rotulo="Fone">{dados.fone}</Linha>
+          <Linha mao={mao} rotulo={m.rotuloLocal} larga>{dados.local}</Linha>
+          {(dados.obra || mao) && <Linha mao={mao} rotulo="Obra" larga>{dados.obra}</Linha>}
+          <Linha mao={mao} rotulo="Contato">{dados.contato}</Linha>
+          <Linha mao={mao} rotulo="Fone Contato">{dados.fone_contato}</Linha>
+          {m.troca && (dados.vendedor || mao) && <Linha mao={mao} rotulo="Vendedor" larga>{dados.vendedor}</Linha>}
         </div>
 
-        {dados.contrato && (
-          <div className={`border-b ${B} px-2 py-1 text-[11.5px] font-extrabold tracking-[0.08em]`}>CONTRATO DE LOCAÇÃO: {dados.contrato}</div>
+        {(dados.contrato || mao) && (
+          <div className={`flex items-end gap-2 border-b ${B} px-2 py-1 text-[11.5px] font-extrabold tracking-[0.08em]`}>
+            CONTRATO DE LOCAÇÃO: {dados.contrato || <Traco className="max-w-[60mm]" />}
+          </div>
         )}
 
         {!m.troca && <div className={`border-b ${B} px-2 py-1.5`}>{m.declaracao}</div>}
@@ -122,21 +151,34 @@ export function FolhaDocumento({ tipo, numero, revisao, dados, nosso, cliente, e
         {m.troca ? (
           <>
             <div className={`border-b ${B} px-2 py-1 text-[11px] font-extrabold tracking-[0.04em]`}>EQUIPAMENTOS QUE ESTÃO SENDO SUBSTITUÍDOS:</div>
-            <TabelaEquipamentos titulo="Que está VINDO — devolvido pelo cliente" linhas={dados.retirados ?? []} patrimonioAparte />
-            <TabelaEquipamentos titulo="Que está INDO — enviado ao cliente" linhas={dados.equipamentos} patrimonioAparte />
+            <TabelaEquipamentos titulo="Que está VINDO — devolvido pelo cliente" linhas={dados.retirados ?? []} patrimonioAparte minimo={mao ? 2 : 0} />
+            <TabelaEquipamentos titulo="Que está INDO — enviado ao cliente" linhas={dados.equipamentos} patrimonioAparte minimo={mao ? 2 : 0} />
             <div className={`border-b ${B} px-2 py-1.5 text-justify`}>{m.declaracao}</div>
           </>
         ) : (
-          <TabelaEquipamentos linhas={dados.equipamentos} />
+          <TabelaEquipamentos linhas={dados.equipamentos} minimo={mao ? (m.manutencao ? 4 : 8) : 0} />
         )}
 
         {/* manutenção ou observações */}
         <div className={`min-h-[18mm] border-b ${B} px-2 py-1.5`}>
           {m.manutencao ? (
-            <div className="space-y-0.5">
-              <div><b>Relato do Cliente:</b> {dados.relato}</div>
-              <div><b>{m.rotuloProblema ?? 'Problema'}:</b> {dados.problema}</div>
-              <div><b>Observações Técnicas:</b> {dados.observacoes}</div>
+            mao ? (
+              <div className="space-y-1.5">
+                <div><b>Relato do Cliente:</b> {texto(dados.relato, 2)}</div>
+                <div><b>{m.rotuloProblema ?? 'Problema'}:</b> {texto(dados.problema, 2)}</div>
+                <div><b>Observações Técnicas:</b> {texto(dados.observacoes, 1)}</div>
+              </div>
+            ) : (
+              <div className="space-y-0.5">
+                <div><b>Relato do Cliente:</b> {dados.relato}</div>
+                <div><b>{m.rotuloProblema ?? 'Problema'}:</b> {dados.problema}</div>
+                <div><b>Observações Técnicas:</b> {dados.observacoes}</div>
+              </div>
+            )
+          ) : mao ? (
+            <div className="space-y-1.5">
+              <div><b>Observações:</b> {texto(dados.observacoes, m.troca ? 2 : 3)}</div>
+              {m.troca && <div><b>Defeito reclamado:</b> {texto(dados.relato, 1)}</div>}
             </div>
           ) : (
             <>
@@ -149,18 +191,24 @@ export function FolhaDocumento({ tipo, numero, revisao, dados, nosso, cliente, e
         {m.manutencao && (
           <div className={`border-b ${B} px-2 py-1.5`}>
             <div>Tipo de Manutenção: {m.manutencao}</div>
-            <div className="tracking-wide">
-              {tipo === 'ENTRADA_MANUTENCAO' ? 'Recebido na Nova Opção por' : 'Responsável pela execução da Ordem de Manutenção'}: {(nosso.nome ?? '').toUpperCase()}
+            <div className={mao ? 'flex items-end gap-1 tracking-wide' : 'tracking-wide'}>
+              {tipo === 'ENTRADA_MANUTENCAO' ? 'Recebido na Nova Opção por' : 'Responsável pela execução da Ordem de Manutenção'}: {mao && !nosso.nome ? <Traco /> : (nosso.nome ?? '').toUpperCase()}
             </div>
           </div>
         )}
 
-        <div className="px-2 pt-1.5 tracking-wide"><span className="uppercase">{dados.cidade || 'NOVA IGUAÇU'}</span>, {dataPorExtenso(quando)}</div>
+        {mao && !emitidoEm ? (
+          <div className="flex items-end gap-1 px-2 pt-2 tracking-wide">
+            {dados.cidade ? <span className="uppercase">{dados.cidade}</span> : <Traco className="max-w-[55mm]" />}, <Traco className="max-w-[12mm]" /> de <Traco className="max-w-[40mm]" /> de <Traco className="max-w-[16mm]" />
+          </div>
+        ) : (
+          <div className="px-2 pt-1.5 tracking-wide"><span className="uppercase">{dados.cidade || 'NOVA IGUAÇU'}</span>, {dataPorExtenso(quando)}</div>
+        )}
 
         {/* assinaturas */}
         <div className="grid grid-cols-2 gap-6 px-4 pb-3 pt-2" style={{ breakInside: 'avoid' }}>
-          <Assinatura titulo={m.nossoRotulo} p={nosso} emissor />
-          <Assinatura titulo={m.clienteRotulo} p={cliente} />
+          <Assinatura titulo={m.nossoRotulo} p={nosso} emissor mao={mao} />
+          <Assinatura titulo={m.clienteRotulo} p={cliente} mao={mao} />
         </div>
 
         {/* a correção administrativa: dito no papel, sempre */}
@@ -176,11 +224,18 @@ export function FolhaDocumento({ tipo, numero, revisao, dados, nosso, cliente, e
         )}
 
         {/* o aviso do aplicativo */}
-        <div className={`border-t ${B} bg-[#f3f4f6] px-2 py-1.5 text-center text-[9.5px] leading-snug`}>
-          <b>Documento gerado pelo aplicativo Roteiros — Grupo Nova Opção</b>, em contingência do Sisloc ·{' '}
-          {numeroDoc(numero, revisao)} · emitido em {dataHora(quando)} por {nosso.nome || '—'}.
-          {' '}Assinaturas eletrônicas colhidas no aplicativo{cliente.assinatura ? '' : ' — falta a do cliente'}. Lançar no Sisloc quando o sistema voltar.
-        </div>
+        {mao ? (
+          <div className={`border-t ${B} bg-[#f3f4f6] px-2 py-1.5 text-center text-[9.5px] leading-snug`}>
+            <b>Documento impresso pelo aplicativo Roteiros — Grupo Nova Opção</b>, para preencher à mão em contingência do Sisloc ·
+            impresso em {dataHora(new Date().toISOString())}. Assinaturas à caneta. Lançar no Sisloc quando o sistema voltar.
+          </div>
+        ) : (
+          <div className={`border-t ${B} bg-[#f3f4f6] px-2 py-1.5 text-center text-[9.5px] leading-snug`}>
+            <b>Documento gerado pelo aplicativo Roteiros — Grupo Nova Opção</b>, em contingência do Sisloc ·{' '}
+            {numeroDoc(numero, revisao)} · emitido em {dataHora(quando)} por {nosso.nome || '—'}.
+            {' '}Assinaturas eletrônicas colhidas no aplicativo{cliente.assinatura ? '' : ' — falta a do cliente'}. Lançar no Sisloc quando o sistema voltar.
+          </div>
+        )}
       </div>
     </div>
   )
@@ -211,9 +266,15 @@ export function FolhaNaTela({ children }: { children: ReactNode }) {
 }
 
 /** Um quadro de equipamentos. Na troca, com título e o patrimônio em coluna própria. */
-function TabelaEquipamentos({ linhas, titulo, patrimonioAparte }: { linhas: LinhaEquipamento[]; titulo?: string; patrimonioAparte?: boolean }) {
-  const eqs = linhas.filter(e => e.descricao.trim() || e.patrimonio.trim())
+function TabelaEquipamentos({ linhas, titulo, patrimonioAparte, minimo = 0 }: {
+  linhas: LinhaEquipamento[]; titulo?: string; patrimonioAparte?: boolean
+  /** À mão: completa com linhas vazias até este tanto, para escrever. */
+  minimo?: number
+}) {
+  const preenchidas = linhas.filter(e => e.descricao.trim() || e.patrimonio.trim())
   const vazia: LinhaEquipamento = { qtde: '', un: '', codigo: '', descricao: '', patrimonio: '' }
+  const eqs = minimo > preenchidas.length ? [...preenchidas, ...Array.from({ length: minimo - preenchidas.length }, () => vazia)] : preenchidas
+  const alta = minimo > 0
   return (
     <table className={`w-full border-b ${B} text-[11px]`}>
       <thead>
@@ -230,7 +291,7 @@ function TabelaEquipamentos({ linhas, titulo, patrimonioAparte }: { linhas: Linh
       </thead>
       <tbody>
         {(eqs.length ? eqs : [vazia]).map((e, i) => (
-          <tr key={i} className={`border-t ${B}`}>
+          <tr key={i} className={`border-t ${B} ${alta ? 'h-[7mm]' : ''}`}>
             <td className="px-2 py-1 text-center">{e.qtde}</td>
             <td className="px-1 py-1 text-center">{e.un}</td>
             <td className="px-1 py-1 text-center">{e.codigo}</td>
