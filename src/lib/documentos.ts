@@ -10,7 +10,7 @@ import type { SupabaseDb } from './supabaseDb'
 import type { Demanda, Tipo } from './types'
 
 export type TipoDocumento = 'DEVOLUCAO' | 'MANUTENCAO_LOCAL' | 'RETIRADA_MANUTENCAO' | 'ENTREGA_LOCACAO' | 'TROCA'
-  | 'ENTRADA_MANUTENCAO' | 'ENTREGA_POS_MANUTENCAO'
+  | 'ENTRADA_MANUTENCAO' | 'ENTREGA_POS_MANUTENCAO' | 'CONTRATO'
 
 export interface LinhaEquipamento {
   qtde: string
@@ -142,9 +142,23 @@ export const MODELOS: Record<TipoDocumento, ModeloDocumento> = {
     nossoRotulo: 'Assinatura do Técnico',
     clienteRotulo: 'Assinatura do Cliente',
   },
+  // 0032: o contrato de locação que o CRM gera, em PDF. O papel é o PDF — este
+  // modelo só dá nome e rótulo; as assinaturas vão nos lugares do próprio PDF.
+  CONTRATO: {
+    rotulo: 'Contrato de locação (PDF)',
+    titulo: 'CONTRATO DE LOCAÇÃO DE EQUIPAMENTOS',
+    rotuloReferencia: 'CONTRATO',
+    declaracao: '',
+    rotuloLocal: 'Local da obra',
+    manutencao: null,
+    nossoRotulo: 'Assinatura da locadora',
+    clienteRotulo: 'Assinatura da locatária',
+  },
 }
 
 export const TIPOS_DOCUMENTO = Object.keys(MODELOS) as TipoDocumento[]
+/** Os que se imprimem em branco: o contrato não, que é o PDF do CRM. */
+export const TIPOS_EM_BRANCO: TipoDocumento[] = TIPOS_DOCUMENTO.filter(t => t !== 'CONTRATO')
 
 /** O documento que o card pede, pelo tipo da demanda. */
 export function tipoDoCard(tipo: Tipo | string | null | undefined): TipoDocumento {
@@ -261,6 +275,8 @@ export interface DocumentoCampo {
   correcao_em?: string | null
   /** 0030: o tipo de antes, quando a correção trocou o tipo. */
   correcao_tipo_anterior?: TipoDocumento | null
+  /** 0032: o PDF do contrato (só no tipo CONTRATO). */
+  pdf_id?: string | null
 }
 
 export interface AssinaturaPessoa {
@@ -277,6 +293,7 @@ const supa = () => (db.modo === 'supabase' ? (db as unknown as SupabaseDb).clien
 const COLUNAS_0026 = ', substitui_id, origem_id, numero_base, revisao, substituido_por_id, assinaturas_retiradas'
 const COLUNAS_0028 = ', correcao_motivo, correcao_por, correcao_em'
 const COLUNAS_0030 = ', correcao_tipo_anterior'
+const COLUNAS_0032 = ', pdf_id'
 const COLUNAS_LISTA =
   'id, numero, tipo, demanda_id, tecnico_id, dados, nosso_nome, nosso_cargo, nosso_assinou_em, link_token, criado_por, criado_em, ' +
   'cliente_nome, cliente_cargo, cliente_assinou_em, cliente_via, lancado_no_sisloc, lancado_em, lancado_observacao'
@@ -296,7 +313,8 @@ export async function listarDocumentos(): Promise<DocumentoCampo[]> {
   // as colunas dela, e a lista lê como antes em vez de quebrar.
   let data: unknown[] | null = null
   let error: { code?: string; message?: string } | null = null
-  for (const colunas of [COLUNAS_LISTA + COLUNAS_0026 + COLUNAS_0028 + COLUNAS_0030, COLUNAS_LISTA + COLUNAS_0026 + COLUNAS_0028,
+  for (const colunas of [COLUNAS_LISTA + COLUNAS_0026 + COLUNAS_0028 + COLUNAS_0030 + COLUNAS_0032,
+    COLUNAS_LISTA + COLUNAS_0026 + COLUNAS_0028 + COLUNAS_0030, COLUNAS_LISTA + COLUNAS_0026 + COLUNAS_0028,
     COLUNAS_LISTA + COLUNAS_0026, COLUNAS_LISTA]) {
     ;({ data, error } = await c.from('v_documentos_campo').select(colunas).order('criado_em', { ascending: false }).limit(500))
     if (error?.code !== '42703') break
@@ -323,6 +341,8 @@ export async function emitirDocumento(p: {
   usuarioId: string
   /** Alterar (0026): o documento que esta revisão substitui. */
   substituiId?: string | null
+  /** 0032: o PDF do contrato. */
+  pdfId?: string | null
 }): Promise<string> {
   const linha: Record<string, unknown> = {
     tipo: p.tipo,
@@ -337,12 +357,14 @@ export async function emitirDocumento(p: {
     criado_por: p.usuarioId,
   }
   if (p.substituiId) linha.substitui_id = p.substituiId
+  if (p.pdfId) linha.pdf_id = p.pdfId
   const c = supa()
   let id: string
   if (c) {
     const { data, error } = await c.from('documentos_campo').insert(linha).select('id').single()
     if (error) {
       if (error.code === '23505') throw new Error('Este documento já foi alterado: abra a revisão que vale e altere a partir dela.')
+      if (p.pdfId && (error.code === '42703' || error.code === '23514' || /pdf_id|tipo_check/.test(error.message))) throw new Error('Para o contrato em PDF, falta rodar a migração 0032 no Supabase.')
       if (error.code === '42703' || /substitui_id/.test(error.message)) throw new Error('Para alterar documento, falta rodar a migração 0026 no Supabase.')
       erroDoBanco(error)
     }
@@ -412,6 +434,8 @@ export interface Rascunho {
   chamado?: boolean
   /** 0031: as demandas que o chamado abriu na Fila (uma por equipamento). */
   demanda_ids?: string[]
+  /** 0032: o PDF do contrato. */
+  pdf_id?: string | null
   tecnico_id: string | null
   substitui_id: string | null
   dados: DadosDocumento
@@ -448,6 +472,8 @@ export async function salvarRascunho(r: {
   id?: string | null; tipo: TipoDocumento; dados: DadosDocumento; demandaId: string | null; tecnicoId: string | null; substituiId: string | null
   /** 0031: o rascunho é o documento de um chamado, pendurado nestas demandas. */
   chamado?: { demandaIds: string[] }
+  /** 0032: o PDF do contrato. */
+  pdfId?: string | null
 }): Promise<string> {
   const linha: Record<string, unknown> = {
     tipo: r.tipo, dados: r.dados, demanda_id: r.demandaId, tecnico_id: r.tecnicoId, substitui_id: r.substituiId,
@@ -455,6 +481,8 @@ export async function salvarRascunho(r: {
   }
   // Só o chamado manda as colunas da 0031: o rascunho comum segue gravando sem ela.
   if (r.chamado) { linha.chamado = true; linha.demanda_ids = r.chamado.demandaIds }
+  // Idem o contrato: só ele manda a coluna da 0032.
+  if (r.pdfId) linha.pdf_id = r.pdfId
   const c = supa()
   if (!c) {
     if (r.id) { await db.update(RASCUNHOS, r.id, linha); return r.id }
@@ -510,6 +538,11 @@ export interface DocumentoPeloLink {
   cliente_documento: string | null
   cliente_assinatura: string | null
   cliente_assinou_em: string | null
+  /** 0032: o contrato em PDF (base64), quando o tipo é CONTRATO. */
+  pdf_id?: string | null
+  pdf?: string | null
+  pdf_sha256?: string | null
+  cliente_via?: 'tela' | 'link' | 'correcao' | null
 }
 
 export async function documentoPeloLink(token: string): Promise<DocumentoPeloLink | null> {
@@ -645,7 +678,7 @@ export async function guardarAssinatura(a: AssinaturaGuardada): Promise<void> {
 
 /** O nome do PDF. Sem acento: com "ç" ou "ã" o navegador descarta o nome e salva como "download". */
 export const nomeDoArquivo = (doc: { numero: number | null; numero_base?: number | null; revisao?: number | null; tipo: TipoDocumento; dados: DadosDocumento }) =>
-  `${numeroDoc(doc.numero_base ?? doc.numero, doc.revisao)} ${MODELOS[doc.tipo].rotulo} ${doc.dados.cliente}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 90) + '.pdf'
+  `${numeroDoc(doc.numero_base ?? doc.numero, doc.revisao)} ${MODELOS[doc.tipo].rotulo.replace(' (PDF)', '')} ${doc.dados.cliente}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 90) + '.pdf'
 
 /** A linha que conta: tem equipamento ou patrimônio escrito. */
 export const linhaPreenchida = (e: LinhaEquipamento) => !!(e.descricao.trim() || e.patrimonio.trim())
@@ -693,6 +726,7 @@ export function tipoDaDemanda(t: TipoDocumento): Tipo {
     case 'DEVOLUCAO': return 'DEVOLUÇÃO'
     case 'TROCA': return 'TROCA'
     case 'ENTREGA_LOCACAO': return 'LOCACAO'
+    case 'CONTRATO': return 'LOCACAO'
   }
 }
 
@@ -709,7 +743,7 @@ export const CATEGORIAS_CHAMADO: { categoria: CategoriaChamado; rotulo: string; 
   { categoria: 'MANUTENCAO', rotulo: 'Manutenção', tipos: ['MANUTENCAO_LOCAL', 'RETIRADA_MANUTENCAO', 'ENTREGA_POS_MANUTENCAO'] },
   { categoria: 'DEVOLUCAO', rotulo: 'Devolução', tipos: ['DEVOLUCAO'] },
   { categoria: 'TROCA', rotulo: 'Troca', tipos: ['TROCA'] },
-  { categoria: 'CONTRATO', rotulo: 'Contrato', tipos: ['ENTREGA_LOCACAO'] },
+  { categoria: 'CONTRATO', rotulo: 'Contrato', tipos: ['ENTREGA_LOCACAO', 'CONTRATO'] },
 ]
 
 /** A categoria do chamado pelo tipo do documento (a entrada para manutenção cai em Manutenção). */
@@ -727,7 +761,7 @@ export function rotuloDoChamado(t: TipoDocumento): string {
     }
     return `${c.rotulo} · ${sub[t]}`
   }
-  if (c.categoria === 'CONTRATO') return 'Contrato · entrega de locação'
+  if (c.categoria === 'CONTRATO') return t === 'CONTRATO' ? 'Contrato · contrato de locação (PDF)' : 'Contrato · comprovante de entrega'
   return c.rotulo
 }
 
@@ -737,4 +771,33 @@ export function tipoDoChamadoPedido(v: string | null): TipoDocumento | null {
   const porCategoria = CATEGORIAS_CHAMADO.find(c => c.categoria === v.toUpperCase())
   if (porCategoria) return porCategoria.tipos[0]
   return CATEGORIAS_CHAMADO.some(c => c.tipos.includes(v as TipoDocumento)) ? v as TipoDocumento : null
+}
+
+// ---------------------------------------------------------------- o PDF do contrato (0032)
+export interface PdfGuardado { id: string; nome: string | null; pdf: string; sha256: string | null }
+
+const PDFS = 'documentos_campo_pdfs'
+
+/** Guarda o PDF como veio (não se edita nem se apaga). Devolve o id. */
+export async function guardarPdf(p: { base64: string; nome: string; sha256: string | null }): Promise<string> {
+  const c = supa()
+  if (!c) {
+    const [x] = await db.insert<{ id: string }>(PDFS, [{ id: crypto.randomUUID(), nome: p.nome, pdf: p.base64, sha256: p.sha256, criado_em: new Date().toISOString() }])
+    return x.id
+  }
+  const { data, error } = await c.from(PDFS).insert({ nome: p.nome, pdf: p.base64, sha256: p.sha256 }).select('id').single()
+  if (error) {
+    if (error.code === 'PGRST205' || error.code === '42P01') throw new Error('Para o contrato em PDF, falta rodar a migração 0032 no Supabase.')
+    if (error.code === '23514') throw new Error('Este arquivo não é um PDF, ou passa de 10 MB.')
+    erroDoBanco(error)
+  }
+  return (data as { id: string }).id
+}
+
+export async function lerPdf(id: string): Promise<PdfGuardado | null> {
+  const c = supa()
+  if (!c) return (await db.select<PdfGuardado>(PDFS, { eq: { id } }))[0] ?? null
+  const { data, error } = await c.from(PDFS).select('id, nome, pdf, sha256').eq('id', id).maybeSingle()
+  if (error) erroDoBanco(error)
+  return (data as PdfGuardado) ?? null
 }

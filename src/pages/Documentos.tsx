@@ -8,7 +8,7 @@
 // Duas assinaturas: a nossa, de quem emite, sempre na tela; a do cliente, na
 // tela na hora ou pelo link, que ele abre no celular sem login. Assinado, não
 // se edita — errou, faz outro.
-import { Eraser, Eye, PencilLine, Save, AlertTriangle, ArrowLeft, Building2, CheckCircle2, Copy, FilePlus2, FileSignature, Link2, MessageCircle, Plus, Printer, RefreshCw, Trash2, Undo2 } from 'lucide-react'
+import { Eraser, Eye, FileUp, Loader2, PencilLine, Save, AlertTriangle, ArrowLeft, Building2, CheckCircle2, Copy, FilePlus2, FileSignature, Link2, MessageCircle, Plus, Printer, RefreshCw, Trash2, Undo2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuth'
@@ -18,10 +18,13 @@ import { usePrint } from '../components/Print'
 import { AssinaturaPad } from '../components/AssinaturaPad'
 import { BotoesPdf } from '../components/BotoesPdf'
 import { FolhaDocumento, FolhaNaTela, type Assinante } from '../components/FolhaDocumento'
+import { FolhaContrato } from '../components/FolhaContrato'
+import { ancorasDoPdf, gerarContrato, imprimirPdf, lerArquivoDeContrato } from '../lib/contrato-navegador'
+import type { Ancoras } from '../lib/contrato-pdf'
 import { Botao, Campo, Carregando, Input, Textarea, Vazio, cx } from '../components/ui'
 import { PAPEL_LABEL } from '../lib/status'
 import {
-  CATEGORIAS_CHAMADO, categoriaDoChamado, rotuloDoChamado, tipoDoChamadoPedido,
+  CATEGORIAS_CHAMADO, TIPOS_EM_BRANCO, guardarPdf, lerPdf, type PdfGuardado, categoriaDoChamado, rotuloDoChamado, tipoDoChamadoPedido,
   MODELOS, TIPOS_DOCUMENTO, aplicarClienteCrm, assinarNaTela, clientesDoCrm, formatarDocumento, guardarAssinatura,
   lerAssinaturaGuardada, nomeDoArquivo, type AssinaturaGuardada, apagarRascunho, lerRascunho, listarRascunhos,
   numeroDoDocumento, retirarAssinatura, linhaPreenchida, corrigirDocumento, tipoDaDemanda, type LinhaEquipamento, salvarRascunho, type Rascunho, dadosDosCards, dadosVazios, dataHora, emitirDocumento, linhaVazia,
@@ -57,7 +60,7 @@ export function Documentos() {
   useEffect(() => { const t = setInterval(carregar, 20000); return () => clearInterval(t) }, [carregar])
 
   const salvo = (id: string) => { carregar(); nav(`/documentos?ver=${id}`, { replace: true }) }
-  if (branco) return <EmBranco tipoInicial={TIPOS_DOCUMENTO.includes(branco as TipoDocumento) ? branco as TipoDocumento : 'ENTREGA_LOCACAO'} />
+  if (branco) return <EmBranco tipoInicial={TIPOS_EM_BRANCO.includes(branco as TipoDocumento) ? branco as TipoDocumento : 'ENTREGA_LOCACAO'} />
   if (novo) return <NovoDocumento lista={lista ?? []} onSalvo={salvo} onRascunho={carregar} />
   if (novoChamado) return <NovoDocumento key={busca.get('tipo') ?? ''} lista={lista ?? []} chamado
     tipoChamado={tipoDoChamadoPedido(busca.get('tipo'))} onSalvo={salvo} onRascunho={carregar}
@@ -78,6 +81,8 @@ interface Inicial {
   /** Correção administrativa (0028): os dados mudam, as assinaturas da original ficam. */
   correcao?: { nosso: Assinante; cliente: Assinante; tipoOriginal: TipoDocumento } | null
   rascunhoId: string | null
+  /** 0032: o PDF do contrato. */
+  pdfId?: string | null
 }
 
 function EditorCarregado({ alterar, correcao, rascunho, lista, onSalvo, onRascunho }: {
@@ -95,14 +100,14 @@ function EditorCarregado({ alterar, correcao, rascunho, lista, onSalvo, onRascun
           if (!r) { setInicial(null); return }
           const sub = r.substitui_id ? await lerDocumento(r.substitui_id) : null
           setInicial({ tipo: r.tipo, dados: r.dados, demandaId: r.demanda_id, tecnicoId: r.tecnico_id,
-            substitui: sub ? { id: sub.id, rotulo: numeroDoDocumento(sub) } : null, rascunhoId: r.id })
+            substitui: sub ? { id: sub.id, rotulo: numeroDoDocumento(sub) } : null, rascunhoId: r.id, pdfId: r.pdf_id ?? null })
         } else if (alterar) {
           const d = await lerDocumento(alterar)
           if (!vivo) return
           if (!d) { setInicial(null); return }
           if (d.substituido_por_id) { setFalha('Este documento já foi alterado: abra a revisão que vale e altere a partir dela.'); setInicial(null); return }
           setInicial({ tipo: d.tipo, dados: d.dados, demandaId: d.demanda_id, tecnicoId: d.tecnico_id,
-            substitui: { id: d.id, rotulo: numeroDoDocumento(d) }, rascunhoId: null,
+            substitui: { id: d.id, rotulo: numeroDoDocumento(d) }, rascunhoId: null, pdfId: d.pdf_id ?? null,
             correcao: correcao ? {
               nosso: { nome: d.nosso_nome, cargo: d.nosso_cargo, documento: d.nosso_documento, assinatura: d.nossa_assinatura, em: d.nosso_assinou_em },
               cliente: { nome: d.cliente_nome, cargo: d.cliente_cargo, documento: d.cliente_documento, assinatura: d.cliente_assinatura, em: d.cliente_assinou_em },
@@ -365,6 +370,49 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial, chamado, tipoChama
   const m = MODELOS[tipo]
   const set = <K extends keyof DadosDocumento>(k: K, v: DadosDocumento[K]) => setDados(d => ({ ...d, [k]: v }))
 
+  // ---- o contrato em PDF (0032): o arquivo do CRM, e o que se achou nele
+  const ehContrato = tipo === 'CONTRATO'
+  const [contrato, setContrato] = useState<{ id: string | null; base64: string; nome: string; sha256: string | null; ancoras: Ancoras | null } | null>(null)
+  const [lendoPdf, setLendoPdf] = useState(false)
+  useEffect(() => {
+    if (!inicial?.pdfId) return
+    let vivo = true
+    ;(async () => {
+      try {
+        const g = await lerPdf(inicial.pdfId!)
+        if (!vivo || !g) return
+        setContrato({ id: g.id, base64: g.pdf, nome: g.nome ?? 'contrato.pdf', sha256: g.sha256, ancoras: null })
+        const a = await ancorasDoPdf(g.pdf)
+        if (vivo) setContrato(c => c && c.id === g.id ? { ...c, ancoras: a } : c)
+      } catch (e) { if (vivo) erro(e) }
+    })()
+    return () => { vivo = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inicial?.pdfId])
+  const escolherPdf = async (arquivo: File | undefined) => {
+    if (!arquivo) return
+    setLendoPdf(true)
+    try {
+      const lido = await lerArquivoDeContrato(arquivo)
+      setContrato({ id: null, base64: lido.base64, nome: lido.nome, sha256: lido.sha256, ancoras: lido.ancoras })
+      // O número e a locatária saem do próprio PDF; o que já estava digitado fica.
+      setDados(d => ({
+        ...d,
+        referencia: d.referencia || lido.ancoras.numero || '',
+        contrato: d.contrato || lido.ancoras.numero || '',
+        cliente: d.cliente || lido.ancoras.empresaLocataria || '',
+      }))
+    } catch (e) { erro(e) } finally { setLendoPdf(false) }
+  }
+  /** O PDF vai ao banco só na hora de salvar — e uma vez só. */
+  const garantirPdf = async (): Promise<string | null> => {
+    if (!ehContrato || !contrato) return null
+    if (contrato.id) return contrato.id
+    const id = await guardarPdf({ base64: contrato.base64, nome: contrato.nome, sha256: contrato.sha256 })
+    setContrato(c => c ? { ...c, id } : c)
+    return id
+  }
+
   // O último documento do mesmo cliente: CNPJ, endereço e contato não se digitam duas vezes.
   const anterior = useMemo(() => {
     const c = dados.cliente.trim().toUpperCase()
@@ -376,7 +424,8 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial, chamado, tipoChama
   if (m.troca) {
     if (!(dados.retirados ?? []).some(linhaPreenchida)) falta.push('o equipamento que está vindo')
     if (!dados.equipamentos.some(linhaPreenchida)) falta.push('o equipamento que está indo')
-  } else if (!dados.equipamentos.some(linhaPreenchida)) falta.push('ao menos um equipamento')
+  } else if (!(ehContrato && !chamado) && !dados.equipamentos.some(linhaPreenchida)) falta.push('ao menos um equipamento')
+  if (ehContrato && !contrato) falta.push('o PDF do contrato')
   const corrigindo = inicial?.correcao ?? null
   const [motivoCorrecao, setMotivoCorrecao] = useState('')
   if (chamado) {
@@ -388,6 +437,7 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial, chamado, tipoChama
     if (!nossaPng) falta.push('a nossa assinatura')
     if (modoCliente === 'tela' && !cliente.nome.trim()) falta.push('o nome de quem assina pelo cliente')
     if (modoCliente === 'tela' && !clienteAss.png) falta.push('a assinatura do cliente')
+    if (ehContrato && modoCliente === 'tela' && !cliente.documento.trim()) falta.push('o CPF de quem assina pela locatária')
   }
 
   // Chamado (0031): uma demanda por equipamento na FILA, sem técnico nem data,
@@ -396,6 +446,8 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial, chamado, tipoChama
     if (falta.length) return
     setSalvando(true)
     try {
+      // O PDF sobe antes da Fila: se não subir, nada vai para a Fila sem documento.
+      if (ehContrato) await garantirPdf()
       const n = normalizar(dados.cliente)
       const cli = clientesDoRoteiro.find(c => normalizar(c.nome) === n || (c.apelidos ?? []).some(a => normalizar(a) === n))
       const recado = [
@@ -431,7 +483,7 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial, chamado, tipoChama
         retirados: m.troca ? (dados.retirados ?? []).filter(linhaPreenchida) : [],
       }
       await salvarRascunho({ tipo, dados: limpos, demandaId: criadas[0].id, tecnicoId: null, substituiId: null,
-        chamado: { demandaIds: criadas.map(c => c.id) } })
+        chamado: { demandaIds: criadas.map(c => c.id) }, pdfId: await garantirPdf() })
       toast(`Chamado aberto: ${criadas.length} demanda(s) na Fila, esperando o PCM programar.`)
       if (duplicadas.length) toast(`${duplicadas.length} equipamento(s) já tinham demanda aberta e não entraram de novo.`, 'info')
       onChamado?.()
@@ -471,6 +523,7 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial, chamado, tipoChama
       const id = await emitirDocumento({
         tipo, dados: limpos, demandaId, tecnicoId: tecnicoId ?? null,
         nosso: pessoaNossa, cliente: pessoaCliente, usuarioId: usuario.id, substituiId: inicial?.substitui?.id ?? null,
+        pdfId: await garantirPdf(),
       })
       // O rascunho virou documento: some da lista.
       if (rascunhoId) await apagarRascunho(rascunhoId).catch(() => {})
@@ -489,7 +542,8 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial, chamado, tipoChama
   const salvarComoRascunho = async () => {
     setSalvandoRascunho(true)
     try {
-      const id = await salvarRascunho({ id: rascunhoId, tipo, dados, demandaId, tecnicoId: tecnicoId ?? null, substituiId: inicial?.substitui?.id ?? null })
+      const id = await salvarRascunho({ id: rascunhoId, tipo, dados, demandaId, tecnicoId: tecnicoId ?? null, substituiId: inicial?.substitui?.id ?? null,
+        pdfId: await garantirPdf() })
       setRascunhoId(id)
       onRascunho()
       toast(tecnicoId && !souTecnico
@@ -508,6 +562,16 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial, chamado, tipoChama
       nosso={{ ...nosso, assinatura: nossaPng, em: usarGuardada ? new Date().toISOString() : nossaAss.em }}
       cliente={modoCliente === 'tela' ? { ...cliente, assinatura: clienteAss.png, em: clienteAss.em } : { nome: null, cargo: null, documento: null, assinatura: null, em: null }} />
   )
+
+  // O contrato do jeito que vai sair: as assinaturas colhidas até aqui, nos lugares.
+  const pedidoDoContrato = contrato ? {
+    base64: contrato.base64, sha256: contrato.sha256, numeroApp: 'APP-——', emitidoEm: null,
+    nosso: { nome: chamado ? null : nosso.nome || null, cargo: chamado ? null : nosso.cargo || null, documento: chamado ? null : nosso.documento || null,
+      assinatura: chamado ? null : nossaPng, em: chamado ? null : usarGuardada ? new Date().toISOString() : nossaAss.em },
+    cliente: modoCliente === 'tela' && !chamado
+      ? { nome: cliente.nome || null, cargo: cliente.cargo || null, documento: cliente.documento || null, assinatura: clienteAss.png, em: clienteAss.em, via: 'tela' }
+      : { nome: null, cargo: null, documento: null, assinatura: null, em: null },
+  } : null
 
   return (
     <div className="mx-auto max-w-3xl px-3 pb-32 pt-3 sm:px-4">
@@ -562,22 +626,27 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial, chamado, tipoChama
               )
             })}
           </div>
-          {categoriaDoChamado(tipo) === 'MANUTENCAO' && (
-            <div className="mt-3">
-              <div className="rotulo mb-1.5">Que manutenção</div>
-              <div className="flex flex-wrap gap-2">
-                {CATEGORIAS_CHAMADO[0].tipos.map(t => (
-                  <button key={t} type="button" onClick={() => setTipo(t)}
-                    className={cx('toque inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-semibold transition',
-                      tipo === t ? 'bg-brand-100 text-brand-900 ring-2 ring-brand-600' : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50')}>
-                    {tipo === t && <CheckCircle2 size={14} />}{MODELOS[t].rotulo}
-                  </button>
-                ))}
+          {(() => {
+            // Manutenção pede no local, retirada ou entrega; Contrato pede o comprovante ou o contrato em PDF.
+            const cat = CATEGORIAS_CHAMADO.find(c => c.categoria === categoriaDoChamado(tipo))
+            if (!cat || cat.tipos.length < 2) return null
+            return (
+              <div className="mt-3">
+                <div className="rotulo mb-1.5">{cat.categoria === 'MANUTENCAO' ? 'Que manutenção' : 'Que documento'}</div>
+                <div className="flex flex-wrap gap-2">
+                  {cat.tipos.map(t => (
+                    <button key={t} type="button" onClick={() => setTipo(t)}
+                      className={cx('toque inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-semibold transition',
+                        tipo === t ? 'bg-brand-100 text-brand-900 ring-2 ring-brand-600' : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50')}>
+                      {tipo === t && <CheckCircle2 size={14} />}{t === 'ENTREGA_LOCACAO' && cat.categoria === 'CONTRATO' ? 'Comprovante de entrega' : MODELOS[t].rotulo}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
-          )}
+            )
+          })()}
           <p className="mt-2 text-[12px] text-slate-500">
-            Vai para a Fila como <b>{tipoDaDemanda(tipo) === 'LOCACAO' ? 'LOCAÇÃO' : tipoDaDemanda(tipo)}</b>; o documento é o de <b>{MODELOS[tipo].rotulo.toLowerCase()}</b>.
+            Vai para a Fila como <b>{tipoDaDemanda(tipo) === 'LOCACAO' ? 'LOCAÇÃO' : tipoDaDemanda(tipo)}</b>; o documento é o de <b>{MODELOS[tipo].rotulo.toLowerCase().replace('(pdf)', 'em PDF')}</b>.
           </p>
         </Bloco>
       ) : (
@@ -599,6 +668,44 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial, chamado, tipoChama
           O tipo muda de <b>{MODELOS[corrigindo.tipoOriginal].rotulo}</b> para <b>{MODELOS[tipo].rotulo}</b> — e com ele a declaração do papel.
           As assinaturas continuam as da original, e a nota da correção diz que o tipo foi corrigido.
         </p>
+      )}
+
+      {ehContrato && (
+        <Bloco titulo="O contrato em PDF">
+          <p className="text-[12.5px] text-slate-600">
+            O PDF que o CRM gerou. As assinaturas vão <b>nos lugares dele</b> — a linha da locadora, a da locatária, o nome e o CPF de
+            quem assina e as rubricas de cada página — e no fim entra uma página do aplicativo com o registro das assinaturas.
+          </p>
+          <label className={cx('toque mt-3 flex cursor-pointer items-center justify-center gap-2 rounded-xl border-2 border-dashed px-3 py-4 text-[13.5px] font-bold transition',
+            contrato ? 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50' : 'border-brand-300 bg-brand-50 text-brand-800 hover:bg-brand-100')}>
+            {lendoPdf ? <Loader2 size={16} className="animate-spin" /> : <FileUp size={16} />}
+            {lendoPdf ? 'Lendo o PDF…' : contrato ? 'Trocar o PDF' : 'Escolher o PDF do contrato'}
+            <input type="file" accept="application/pdf,.pdf" className="sr-only" disabled={lendoPdf}
+              onChange={e => { escolherPdf(e.target.files?.[0]); e.target.value = '' }} />
+          </label>
+          {contrato && (
+            <div className="mt-3 rounded-lg bg-slate-50 px-3 py-2.5 text-[12.5px] text-slate-700 ring-1 ring-slate-200">
+              <div className="font-semibold text-slate-800">{contrato.nome}{contrato.ancoras?.numero ? ` · contrato nº ${contrato.ancoras.numero}` : ''}</div>
+              {!contrato.ancoras ? (
+                <div className="mt-1 text-slate-500">Procurando os lugares de assinar…</div>
+              ) : contrato.ancoras.locadora && contrato.ancoras.locataria ? (
+                <ul className="mt-1.5 space-y-0.5">
+                  <li className="text-emerald-800">✓ Assinatura da locadora e da locatária, na última página</li>
+                  <li className={contrato.ancoras.locatariaNome ? 'text-emerald-800' : 'text-slate-500'}>
+                    {contrato.ancoras.locatariaNome ? '✓' : '—'} Nome{contrato.ancoras.locatariaCpf ? ' e CPF' : ''} de quem assina pela locatária
+                  </li>
+                  <li className={contrato.ancoras.rubricas.length ? 'text-emerald-800' : 'text-slate-500'}>
+                    {contrato.ancoras.rubricas.length ? `✓ Rubricas em ${contrato.ancoras.rubricas.length} página(s)` : '— Sem campo de rubrica'}
+                  </li>
+                </ul>
+              ) : (
+                <p className="mt-1.5 text-amber-800">
+                  Não achei os campos de assinatura neste PDF: as assinaturas vão na página do registro, no fim. Confira na prévia.
+                </p>
+              )}
+            </div>
+          )}
+        </Bloco>
       )}
 
       <Bloco titulo="2. Cliente e local">
@@ -661,6 +768,7 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial, chamado, tipoChama
         </div>
       </Bloco>
 
+      {!(ehContrato && !chamado) && <>
       <Bloco titulo={m.troca ? '3. Equipamentos da troca' : '3. Equipamentos'}>
         {m.troca ? (
           <div className="space-y-4">
@@ -698,6 +806,7 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial, chamado, tipoChama
           </div>
         )}
       </Bloco>
+      </>}
 
       {chamado ? null : corrigindo ? (
         <Bloco titulo="5. Motivo da correção">
@@ -753,7 +862,7 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial, chamado, tipoChama
             <div className="grid gap-3 sm:grid-cols-3">
               <Campo rotulo="Nome de quem assina *"><Input value={cliente.nome} onChange={e => setCliente(c => ({ ...c, nome: e.target.value }))} /></Campo>
               <Campo rotulo="Cargo"><Input value={cliente.cargo} onChange={e => setCliente(c => ({ ...c, cargo: e.target.value }))} placeholder="Almoxarifado" /></Campo>
-              <Campo rotulo="Documento"><Input value={cliente.documento} onChange={e => setCliente(c => ({ ...c, documento: e.target.value }))} placeholder="RG ou CPF" /></Campo>
+              <Campo rotulo={ehContrato ? 'CPF (vai no contrato)' : 'Documento'}><Input value={cliente.documento} onChange={e => setCliente(c => ({ ...c, documento: e.target.value }))} placeholder={ehContrato ? '000.000.000-00' : 'RG ou CPF'} inputMode={ehContrato ? 'numeric' : undefined} /></Campo>
             </div>
             <div className="mt-3"><AssinaturaPad onChange={(png, em) => setClienteAss({ png, em })} /></div>
           </div>
@@ -770,7 +879,9 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial, chamado, tipoChama
       {vendoPrevia && (
         <section className="mt-4">
           <h2 className="mb-2 text-[12px] font-bold uppercase tracking-wider text-slate-500">Prévia do documento</h2>
-          <FolhaNaTela>{folhaPrevia}</FolhaNaTela>
+          {ehContrato
+            ? pedidoDoContrato ? <FolhaContrato {...pedidoDoContrato} marcarLugares /> : <p className="rounded-lg bg-slate-50 px-3 py-6 text-center text-[13px] text-slate-500 ring-1 ring-slate-200">Escolha o PDF do contrato para ver a prévia.</p>
+            : <FolhaNaTela>{folhaPrevia}</FolhaNaTela>}
         </section>
       )}
 
@@ -778,7 +889,10 @@ function NovoDocumento({ lista, onSalvo, onRascunho, inicial, chamado, tipoChama
         <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-2">
           <span title={falta.join(', ')} className="min-w-0 flex-1 truncate text-[12px] text-slate-500">{falta.length ? `Falta ${falta.join(', ')}.` : 'Pronto para salvar.'}</span>
           <Botao type="button" onClick={() => setVendoPrevia(v => !v)}><Eye size={14} />{vendoPrevia ? 'Fechar a prévia' : 'Pré-visualizar'}</Botao>
-          {!corrigindo && (
+          {ehContrato ? (
+            <Botao type="button" disabled={!pedidoDoContrato} title="Imprime o contrato, com as assinaturas colhidas até aqui"
+              onClick={() => pedidoDoContrato && gerarContrato(pedidoDoContrato).then(imprimirPdf).catch(erro)}><Printer size={14} />Imprimir</Botao>
+          ) : !corrigindo && (
             <Botao type="button" title="Imprime o que já está preenchido; o que falta sai em branco, para completar à mão" onClick={() => imprimir(
               <FolhaDocumento mao tipo={tipo} numero={null} dados={dados} emitidoEm={null}
                 nosso={{ nome: chamado ? null : nosso.nome || null, cargo: chamado ? null : nosso.cargo || null, documento: chamado ? null : nosso.documento || null, assinatura: null, em: null }}
@@ -828,10 +942,19 @@ function DocumentoAberto({ id, onMudou }: { id: string; onMudou(): void }) {
   const [assinando, setAssinando] = useState(false)
   const [retirando, setRetirando] = useState(false)
   const [motivo, setMotivo] = useState('')
+  // 0032: o PDF do contrato, lido uma vez.
+  const [pdf, setPdf] = useState<PdfGuardado | null>(null)
 
   const carregar = useCallback(async () => {
     try { setDoc(await lerDocumento(id)) } catch (e) { erro(e); setDoc(null) }
   }, [id, erro])
+  const pdfId = doc?.tipo === 'CONTRATO' ? doc.pdf_id ?? null : null
+  useEffect(() => {
+    if (!pdfId) return
+    let vivo = true
+    lerPdf(pdfId).then(g => { if (vivo) setPdf(g) }).catch(erro)
+    return () => { vivo = false }
+  }, [pdfId, erro])
   useEffect(() => { carregar() }, [carregar])
   // Esperando o cliente assinar pelo link: confere a cada 10 s.
   useEffect(() => {
@@ -854,6 +977,12 @@ function DocumentoAberto({ id, onMudou }: { id: string; onMudou(): void }) {
   )
   // Substituído por uma revisão (0026): só se lê, imprime e gera o PDF.
   const vivo = !doc.substituido_por_id
+  const ehContrato = doc.tipo === 'CONTRATO'
+  const pedidoDoContrato = ehContrato && pdf ? {
+    base64: pdf.pdf, sha256: pdf.sha256, numeroApp: numeroDoDocumento(doc), emitidoEm: doc.criado_em,
+    nosso: { nome: doc.nosso_nome, cargo: doc.nosso_cargo, documento: doc.nosso_documento, assinatura: doc.nossa_assinatura, em: doc.nosso_assinou_em },
+    cliente: { nome: doc.cliente_nome, cargo: doc.cliente_cargo, documento: doc.cliente_documento, assinatura: doc.cliente_assinatura, em: doc.cliente_assinou_em, via: doc.cliente_via },
+  } : null
 
   const retirar = async () => {
     if (!motivo.trim()) return
@@ -877,9 +1006,21 @@ function DocumentoAberto({ id, onMudou }: { id: string; onMudou(): void }) {
       </div>
 
       <div className="mt-3 flex flex-wrap gap-2 print:hidden">
-        <BotoesPdf folha={folha} nome={nomeDoArquivo(doc)} chave={doc.cliente_assinou_em ?? 'sem'}
-          texto={`${MODELOS[doc.tipo].titulo} ${numeroDoDocumento(doc)} — Nova Opção`} />
-        <Botao onClick={() => imprimir(folha)}><Printer size={14} />Imprimir</Botao>
+        {ehContrato ? (
+          pedidoDoContrato ? (
+            <>
+              <BotoesPdf gerar={() => gerarContrato(pedidoDoContrato)} nome={nomeDoArquivo(doc)} chave={doc.cliente_assinou_em ?? 'sem'}
+                texto={`Contrato de locação ${numeroDoDocumento(doc)} — Nova Opção`} />
+              <Botao onClick={() => gerarContrato(pedidoDoContrato).then(imprimirPdf).catch(erro)}><Printer size={14} />Imprimir</Botao>
+            </>
+          ) : <span className="inline-flex items-center gap-1.5 text-[12.5px] text-slate-500"><Loader2 size={14} className="animate-spin" />Abrindo o contrato…</span>
+        ) : (
+          <>
+            <BotoesPdf folha={folha} nome={nomeDoArquivo(doc)} chave={doc.cliente_assinou_em ?? 'sem'}
+              texto={`${MODELOS[doc.tipo].titulo} ${numeroDoDocumento(doc)} — Nova Opção`} />
+            <Botao onClick={() => imprimir(folha)}><Printer size={14} />Imprimir</Botao>
+          </>
+        )}
         {vivo && !doc.cliente_assinou_em && (
           <>
             <Botao onClick={() => setAssinando(true)}><FileSignature size={14} />Cliente assina na tela</Botao>
@@ -891,7 +1032,7 @@ function DocumentoAberto({ id, onMudou }: { id: string; onMudou(): void }) {
           </>
         )}
         {vivo && <Botao onClick={() => nav(`/documentos?alterar=${doc.id}`)}><PencilLine size={14} />Alterar documento</Botao>}
-        {vivo && escritorio && doc.cliente_assinou_em && (
+        {vivo && escritorio && doc.cliente_assinou_em && !ehContrato && (
           <Botao onClick={() => nav(`/documentos?corrigir=${doc.id}`)} title="Padronizar os dados (nome do cliente, equipamento esquecido) mantendo as assinaturas">
             <PencilLine size={14} />Corrigir sem nova assinatura
           </Botao>
@@ -949,7 +1090,9 @@ function DocumentoAberto({ id, onMudou }: { id: string; onMudou(): void }) {
         }} />
       )}
 
-      <div className="mt-4"><FolhaNaTela>{folha}</FolhaNaTela></div>
+      <div className="mt-4">
+        {ehContrato ? pedidoDoContrato ? <FolhaContrato {...pedidoDoContrato} /> : null : <FolhaNaTela>{folha}</FolhaNaTela>}
+      </div>
     </div>
   )
 }
@@ -1096,7 +1239,7 @@ function EmBranco({ tipoInicial }: { tipoInicial: TipoDocumento }) {
         O papel para preencher à mão e assinar à caneta. Não grava nada no aplicativo: o preenchido se lança no Sisloc quando ele voltar.
       </p>
       <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-        {TIPOS_DOCUMENTO.map(t => (
+        {TIPOS_EM_BRANCO.map(t => (
           <button key={t} type="button" onClick={() => setTipo(t)}
             className={cx('toque rounded-xl px-3 py-2 text-left text-[13px] font-bold ring-1 transition',
               tipo === t ? 'bg-brand-700 text-white ring-brand-700' : 'bg-white text-slate-700 ring-slate-200 hover:bg-slate-50')}>
