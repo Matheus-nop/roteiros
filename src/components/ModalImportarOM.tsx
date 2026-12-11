@@ -1,4 +1,6 @@
 // Importação de manutenções: cola a consulta de OMs do Sisloc e lança na fila.
+// O tipo é escolhido entre TODOS os da Fila (manutenção é o padrão): a consulta
+// de OM também alimenta retirada para orçamento, retorno ao cliente, troca…
 //
 // É o "Importar manutenções (OM)" do sistema antigo. A diferença para o importador de
 // planilha é a origem: aqui não existe cabeçalho combinado nem colunas escolhidas — vem
@@ -13,10 +15,8 @@ import type { NovaDemanda, Tipo } from '../lib/types'
 import { lerOM } from '../lib/om'
 import { normalizar } from '../lib/format'
 import { encontrarDuplicata } from '../lib/actions'
+import { TIPOS } from '../lib/status'
 import { Botao, Campo, Input, Modal, Select } from './ui'
-
-/** O Sisloc só alimenta estes dois: manutenção de oficina e retorno ao cliente. */
-const TIPOS_OM: Tipo[] = ['MANUTENÇÃO', 'RETORNO']
 
 export function ModalImportarOM({ aberto, onFechar }: { aberto: boolean; onFechar(): void }) {
   const { clientes, equipamentos, demandas, acoes } = useData()
@@ -69,7 +69,7 @@ export function ModalImportarOM({ aberto, onFechar }: { aberto: boolean; onFecha
       const { criadas, duplicadas } = await acoes.lancar(previa.novas, demandas)
       const novos = await acoes.aprenderCadastros(criadas, clientes, equipamentos)
       const aprendeu = novos.clientes.length + novos.equipamentos.length
-      toast(`${criadas.length} manutenção(ões) na fila${duplicadas.length ? `, ${duplicadas.length} duplicada(s) ignorada(s)` : ''}${aprendeu ? `, ${aprendeu} cadastro(s) novo(s)` : ''}.`)
+      toast(`${criadas.length} demanda(s) de ${tipo} na fila${duplicadas.length ? `, ${duplicadas.length} duplicada(s) ignorada(s)` : ''}${aprendeu ? `, ${aprendeu} cadastro(s) novo(s)` : ''}.`)
       setTexto(''); onFechar()
     } catch (e) { erro(e) } finally { setSalvando(false) }
   }
@@ -91,7 +91,7 @@ export function ModalImportarOM({ aberto, onFechar }: { aberto: boolean; onFecha
         className="campo font-mono text-xs" placeholder="Cole aqui os dados da OM (Ctrl+V)…" />
 
       <div className="mt-3 grid grid-cols-2 gap-3 sm:max-w-md">
-        <Campo rotulo="Tipo"><Select value={tipo} onChange={e => setTipo(e.target.value as Tipo)}>{TIPOS_OM.map(t => <option key={t}>{t}</option>)}</Select></Campo>
+        <Campo rotulo="Tipo"><Select value={tipo} onChange={e => setTipo(e.target.value as Tipo)}>{TIPOS.map(t => <option key={t}>{t}</option>)}</Select></Campo>
         <Campo rotulo="Data desejada (opcional)"><Input type="date" value={data} onChange={e => setData(e.target.value)} /></Campo>
       </div>
 
