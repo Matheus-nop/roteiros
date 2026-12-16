@@ -136,8 +136,27 @@ function Lista({ lista, rascunhos: todosRascunhos, falha, onAtualizar }: { lista
   const aba = podeChamado && busca.get('aba') === 'chamados' ? 'chamados' : 'documentos'
   const chamados = todosRascunhos.filter(r => r.chamado)
   const rascunhos = podeChamado ? todosRascunhos.filter(r => !r.chamado) : todosRascunhos
-  const [situacao, setSituacao] = useState<Situacao>('todos')
-  const [termo, setTermo] = useState('')
+  // A situação escolhida e a busca moram no ENDEREÇO, e não na memória da
+  // lista: abrir um documento desmonta a lista, e o "← Documentos" voltava
+  // para Todos, com a busca apagada.
+  const SITUACOES: Situacao[] = ['todos', 'aguardando', 'assinados', 'a_lancar', 'substituidos', 'excluidos']
+  const situacao: Situacao = SITUACOES.includes(busca.get('sit') as Situacao) ? busca.get('sit') as Situacao : 'todos'
+  const termo = busca.get('q') ?? ''
+  // Parte do endereço ATUAL do navegador, e não do último desenho da lista:
+  // clicar na situação e digitar logo em seguida eram duas trocas, e a segunda
+  // apagava a primeira.
+  const mudarNaBusca = (chave: string, valor: string, padrao: string) => {
+    const p = new URLSearchParams(window.location.search)
+    if (valor === padrao) p.delete(chave); else p.set(chave, valor)
+    setBusca(p, { replace: true })
+  }
+  const setSituacao = (s: Situacao) => mudarNaBusca('sit', s, 'todos')
+  const setTermo = (t: string) => mudarNaBusca('q', t, '')
+  // Para onde o documento aberto volta: esta lista, com a aba, a situação e a busca.
+  const daqui = `/documentos${busca.toString() ? `?${busca.toString()}` : ''}`
+  // E guardada nesta aba do navegador: o documento aberto depois de Alterar ou
+  // de salvar não veio da lista, e volta para ela do mesmo jeito.
+  useEffect(() => { try { sessionStorage.setItem(LISTA_LEMBRADA, daqui) } catch { /* sem armazenamento: volta para a lista inteira */ } }, [daqui])
 
   const conta = useMemo(() => {
     // O substituído por uma revisão (0026) sai das contas: vale a revisão.
@@ -248,7 +267,7 @@ function Lista({ lista, rascunhos: todosRascunhos, falha, onAtualizar }: { lista
         <ul className="mt-4 space-y-2">
           {filtrados.map(d => (
             <li key={d.id}>
-              <button onClick={() => nav(`/documentos?ver=${d.id}`)}
+              <button onClick={() => nav(`/documentos?ver=${d.id}`, { state: { voltar: daqui } })}
                 className="w-full rounded-xl bg-white px-4 py-3 text-left shadow-sm ring-1 ring-slate-200 transition hover:ring-brand-300">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                   <span className="font-mono text-[12.5px] font-bold text-brand-700">{numeroDoDocumento(d)}</span>
@@ -955,8 +974,16 @@ function Bloco({ titulo, children }: { titulo: string; children: React.ReactNode
 }
 
 // ---------------------------------------------------------------- documento aberto
+const LISTA_LEMBRADA = 'documentos:lista'
+function listaLembrada(): string {
+  try { const v = sessionStorage.getItem(LISTA_LEMBRADA); if (v && v.startsWith('/documentos')) return v } catch { /* sem armazenamento */ }
+  return '/documentos'
+}
+
 function DocumentoAberto({ id, onMudou }: { id: string; onMudou(): void }) {
   const nav = useNavigate()
+  // A lista de onde se veio (aba, situação e busca); sem ela, a lista inteira.
+  const voltar = ((useLocation().state as { voltar?: string } | null)?.voltar) ?? listaLembrada()
   const { usuario } = useAuth()
   const { toast, erro } = useToast()
   const { imprimir } = usePrint()
@@ -1035,7 +1062,7 @@ function DocumentoAberto({ id, onMudou }: { id: string; onMudou(): void }) {
 
   return (
     <div className="mx-auto max-w-5xl px-3 pb-16 pt-3 sm:px-4">
-      <button onClick={() => nav('/documentos')} className="toque inline-flex items-center gap-1.5 text-[13px] font-semibold text-slate-500 hover:text-slate-800"><ArrowLeft size={15} />Documentos</button>
+      <button onClick={() => nav(voltar)} className="toque inline-flex items-center gap-1.5 text-[13px] font-semibold text-slate-500 hover:text-slate-800"><ArrowLeft size={15} />Documentos</button>
       <div className="mt-1 flex flex-wrap items-center gap-2">
         <h1 className="text-xl font-bold text-slate-900">{numeroDoDocumento(doc)} · {MODELOS[doc.tipo].rotulo}</h1>
         <Situacao d={doc} />
@@ -1119,12 +1146,12 @@ function DocumentoAberto({ id, onMudou }: { id: string; onMudou(): void }) {
       {!vivo && !excluido && (
         <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg bg-slate-100 px-3 py-2.5 text-[12.5px] text-slate-700 ring-1 ring-slate-200">
           <span className="flex-1">Este documento foi <b>alterado</b>: vale a revisão nova. Ele fica guardado como estava, mas não aceita mais assinatura.</span>
-          <Botao variante="primario" onClick={() => nav(`/documentos?ver=${doc.substituido_por_id}`)}>Abrir a revisão que vale</Botao>
+          <Botao variante="primario" onClick={() => nav(`/documentos?ver=${doc.substituido_por_id}`, { state: { voltar } })}>Abrir a revisão que vale</Botao>
         </div>
       )}
       {doc.substitui_id && (
         <p className="mt-3 text-[12px] text-slate-500">
-          Esta é a revisão {doc.revisao}. <button onClick={() => nav(`/documentos?ver=${doc.substitui_id}`)} className="font-semibold text-brand-700 hover:underline">Ver a versão anterior</button>
+          Esta é a revisão {doc.revisao}. <button onClick={() => nav(`/documentos?ver=${doc.substitui_id}`, { state: { voltar } })} className="font-semibold text-brand-700 hover:underline">Ver a versão anterior</button>
         </p>
       )}
       {!!doc.assinaturas_retiradas && (
