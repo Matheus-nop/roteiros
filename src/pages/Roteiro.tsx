@@ -1,6 +1,6 @@
 // Roteiro do dia por técnico, com paradas ordenadas (cards).
 import { Play, Printer, Trash2, Tag, Search, XCircle } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useAuth } from '../hooks/useAuth'
 import { useData } from '../hooks/useData'
 import { useToast } from '../hooks/useToast'
@@ -14,6 +14,11 @@ import { STATUS_EM_ROTA } from '../lib/status'
 import { agrupar, chaveParada, fmtData, hojeISO, ordenarParadas, normalizar, textoBusca } from '../lib/format'
 import { veiculosDoGrupo } from '../components/GrupoTecnico'
 import type { Demanda } from '../lib/types'
+import { useEncerradas } from '../hooks/useEncerradas'
+import { PainelAndamento, SeloAndamento, useAgora } from '../components/AndamentoNop'
+import { useParametrosNop } from '../components/PainelNop'
+import { andamentoDoDia } from '../lib/nop-andamento'
+import { listarFeitos } from '../lib/feito-no-local'
 
 export function Roteiro() {
   const { demandas, tecnicos, acoes, tecnicoPorId } = useData()
@@ -36,12 +41,37 @@ export function Roteiro() {
   }, [emRota, tecnicoPorId, tecnicos])
   const run = async (fn: () => Promise<unknown>, msg: string) => { try { await fn(); toast(msg) } catch (e) { erro(e) } }
 
+  // NOP ao vivo (fase 2): só para hoje — o que está em rota, o que já foi concluído,
+  // o feito no local e o que saiu pelo "Não deu".
+  const hoje = hojeISO()
+  const aoVivo = !todas && data === hoje
+  const nop = useParametrosNop()
+  const agora = useAgora()
+  const encerradasHoje = useEncerradas(useMemo(() => (aoVivo ? [hoje] : []), [aoVivo, hoje]), meuTec, !meuTec)
+  const [noLocal, setNoLocal] = useState<Set<string>>(new Set())
+  useEffect(() => {
+    if (!aoVivo) return
+    let vivo = true
+    listarFeitos({ datas: [hoje], tecnicoId: meuTec }).then(f => { if (vivo) setNoLocal(new Set(f.map(x => x.demanda_id))) }).catch(() => null)
+    return () => { vivo = false }
+  }, [aoVivo, hoje, meuTec, encerradasHoje.length])
+  const andamento = useMemo(() => {
+    if (!aoVivo) return null
+    const ativos = demandas.filter(d => d.data_planejada === hoje && d.tecnico_id && STATUS_EM_ROTA.includes(d.status) && (!meuTec || d.tecnico_id === meuTec))
+    const ids = new Set(ativos.map(d => d.id))
+    const doDia = [...ativos, ...encerradasHoje.filter(d => !ids.has(d.id))]
+    const naoDeu = demandas.filter(d => d.reagendado_de_data === hoje)
+    return andamentoDoDia(hoje, doDia, tecnicos, nop.parametros, agora, { noLocal, naoDeu })
+  }, [aoVivo, demandas, encerradasHoje, hoje, meuTec, tecnicos, nop.parametros, agora, noLocal])
+  const andamentoDe = (tecId: string) => andamento?.andamentos.find(a => a.tecnicoId === tecId)
+
   return (
     <Pagina titulo="Roteiro" subtitulo="Roteiro do dia por técnico, parada por parada · imprima o espelho para levar na rota" acoes={<>
       <label className="flex items-center gap-1.5 text-sm text-slate-600"><input type="checkbox" checked={todas} onChange={e => setTodas(e.target.checked)} />Todas as datas</label>
       <SeletorData valor={data} onChange={setData} />
     </>}>
       <div className="mb-3 relative"><Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" /><Input value={busca} onChange={e => setBusca(e.target.value)} placeholder="Buscar técnico, cliente, local, equipamento, OS…" className="pl-8" /></div>
+      {andamento && andamento.andamentos.length > 0 && <PainelAndamento dia={andamento} parametros={nop.parametros} />}
       {grupos.length === 0 && <Vazio titulo={`Nenhum roteiro para ${todas ? 'as datas ativas' : fmtData(data)}`} texto="Libere paradas no pré-roteiro ou gere roteiros no planejamento." />}
       <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
         {grupos.map(g => {
@@ -50,7 +80,7 @@ export function Roteiro() {
           const sep = g.itens.filter(d => d.status_separacao === 'SEPARADO').length
           return (
             <GrupoCard key={`${g.tecId}|${g.data}`} cor={g.t?.cor} titulo={<span>👷 {g.t?.nome ?? 'Sem técnico'}</span>} subtitulo={<span>🚗 {veiculosDoGrupo(g.itens).join(' / ') || <span className="text-amber-700">sem veículo</span>} · 📅 {fmtData(g.data)}</span>}
-              chips={<><Chip tone="bg-slate-100 text-slate-700">{paradas.length} paradas</Chip><Chip tone="bg-emerald-50 text-emerald-800">{sep}/{g.itens.length} sep.</Chip>{emDesloc > 0 && <Chip tone="bg-cyan-50 text-cyan-800">{emDesloc} em deslocamento</Chip>}</>}
+              chips={<>{g.data === hoje && andamentoDe(g.tecId) && <SeloAndamento a={andamentoDe(g.tecId)!} />}<Chip tone="bg-slate-100 text-slate-700">{paradas.length} paradas</Chip><Chip tone="bg-emerald-50 text-emerald-800">{sep}/{g.itens.length} sep.</Chip>{emDesloc > 0 && <Chip tone="bg-cyan-50 text-cyan-800">{emDesloc} em deslocamento</Chip>}</>}
               direita={<>
                 <Botao tamanho="sm" onClick={() => imprimir(<EspelhoRoteiro tecnico={g.t} data={g.data} itens={g.itens} />)}><Printer size={13} />Espelho</Botao>
                 <Botao tamanho="sm" onClick={() => imprimir(<FolhaEtiquetas itens={g.itens} tipo="ROTEIRO" modo={(localStorage.getItem('et-modo') as 'normal') || 'normal'} tecnicoPorId={id => tecnicoPorId(id)} />)}><Tag size={13} />Etiquetas</Botao>
