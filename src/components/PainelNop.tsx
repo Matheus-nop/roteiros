@@ -2,7 +2,8 @@
 // cabe e o que dá para fazer. Abre e fecha (lembrado no aparelho). A conta é
 // de `lib/nop.ts`; aqui só se mostra e, quando a pessoa aceita, se aplica com
 // as mesmas ações que o Pré-roteiro já usa (reordenar, atribuir).
-import { AlertTriangle, Bot, CheckCircle2, ChevronDown, ChevronRight, Info, Settings2, Sparkles, Wand2 } from 'lucide-react'
+import { AlertTriangle, Bot, CheckCircle2, ChevronDown, ChevronRight, GraduationCap, Info, Settings2, Sparkles, Wand2 } from 'lucide-react'
+import { AprendizadoNop } from './AprendizadoNop'
 import { useCallback, useEffect, useState } from 'react'
 import { useToast } from '../hooks/useToast'
 import { REGIAO_LABEL } from '../lib/regioes'
@@ -12,7 +13,7 @@ import {
   type AvaliacaoDoDia, type Aviso, type ParametrosNop, type RoteiroAvaliado, type Situacao, type Sugestao,
 } from '../lib/nop'
 import { gravarParametrosNop, lerParametrosNop, type ParametrosGravados } from '../lib/nop-parametros'
-import type { Demanda, Tipo } from '../lib/types'
+import type { Demanda, Tecnico, Tipo } from '../lib/types'
 import { Botao, Campo, Confirmar, Input, Modal, cx } from './ui'
 
 const LEMBRA_ABERTO = 'nop:aberto'
@@ -59,7 +60,9 @@ export function ListaDeAvisos({ avisos }: { avisos: Aviso[] }) {
   )
 }
 
-export function PainelNop({ avaliacao, parametros, podeAplicar, podeAjustar, onReordenar, onMover, todasAsDatas }: {
+export function PainelNop({ avaliacao, parametros, podeAplicar, podeAjustar, onReordenar, onMover, todasAsDatas, tecnicos }: {
+  /** Para o "O que o NOP aprendeu" dizer quem conclui na hora. */
+  tecnicos: Tecnico[]
   /** A avaliação do dia escolhido; nulo quando a tela mostra todas as datas. */
   avaliacao: AvaliacaoDoDia | null
   parametros: ReturnType<typeof useParametrosNop>
@@ -74,6 +77,7 @@ export function PainelNop({ avaliacao, parametros, podeAplicar, podeAjustar, onR
   const [abertos, setAbertos] = useState<Set<string>>(new Set())
   const [confirmar, setConfirmar] = useState<Sugestao | null>(null)
   const [ajustando, setAjustando] = useState(false)
+  const [aprendendo, setAprendendo] = useState(false)
   const alternar = () => setAberto(a => { const n = !a; try { localStorage.setItem(LEMBRA_ABERTO, n ? '1' : '0') } catch { /* sem armazenamento */ } return n })
 
   const roteiros = avaliacao?.roteiros ?? []
@@ -189,6 +193,7 @@ export function PainelNop({ avaliacao, parametros, podeAplicar, podeAjustar, onR
               manutenção {p.porTipo['MANUTENÇÃO']} min e troca {p.porTipo.TROCA} min por equipamento; o deslocamento sai da região do local.
               {parametros.em ? ` Ajustado${parametros.por ? ` por ${parametros.por}` : ''} em ${fmtData(parametros.em.slice(0, 10))}.` : ' Tempos padrão.'}
             </span>
+            <Botao tamanho="sm" variante="fantasma" onClick={() => setAprendendo(true)}><GraduationCap size={12} />O que o NOP aprendeu</Botao>
             {podeAjustar && <Botao tamanho="sm" variante="fantasma" onClick={() => setAjustando(true)}><Settings2 size={12} />Ajustar tempos</Botao>}
           </div>
         </div>
@@ -197,6 +202,8 @@ export function PainelNop({ avaliacao, parametros, podeAplicar, podeAjustar, onR
       <Confirmar aberto={!!confirmar} titulo="Aplicar a sugestão do NOP" confirmarTexto="Aplicar"
         texto={confirmar?.texto} onFechar={() => setConfirmar(null)}
         onConfirmar={() => { const s = confirmar!; setConfirmar(null); aplicar(s) }} />
+      {aprendendo && <AprendizadoNop atual={p} tecnicos={tecnicos} podeAplicar={podeAjustar} onFechar={() => setAprendendo(false)}
+        onAplicado={() => { setAprendendo(false); parametros.recarregar() }} />}
       {ajustando && <AjustarTempos atual={p} semTabela={parametros.semTabela} onFechar={() => setAjustando(false)}
         onGravado={() => { setAjustando(false); parametros.recarregar(); toast('Tempos do NOP ajustados.') }} />}
     </section>
