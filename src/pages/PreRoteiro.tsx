@@ -19,6 +19,8 @@ import { veiculosDoGrupo } from '../components/GrupoTecnico'
 import { PainelNop, SeloNop, useParametrosNop } from '../components/PainelNop'
 import { avaliarDia, paraHora, type AvaliacaoDoDia } from '../lib/nop'
 import type { Demanda, Status } from '../lib/types'
+import { Link } from 'react-router-dom'
+import { Radio } from 'lucide-react'
 
 /** O que conta no dia do técnico para o NOP: o planejado, o liberado e o que já saiu. */
 const STATUS_DO_DIA: Status[] = [...STATUS_PLANEJAMENTO, 'AGUARDANDO_SAIDA', 'EM_DESLOCAMENTO']
@@ -81,6 +83,12 @@ export function PreRoteiro() {
         <Badge>{totalPrev} itens a liberar</Badge>
         {semData > 0 && <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-800 ring-1 ring-amber-200"><AlertTriangle size={12} />{semData} com técnico mas sem data (defina no Planejamento)</span>}
       </div>
+      {!todas && data === hojeISO() && demandas.some(d => d.data_planejada === data && d.status === 'EM_DESLOCAMENTO') && (
+        <p className="mb-2 flex flex-wrap items-center gap-1.5 rounded-lg bg-emerald-50 px-3 py-2 text-[12.5px] text-emerald-900 ring-1 ring-emerald-200">
+          <Radio size={13} />O dia de hoje já está na rua: a avaliação abaixo só vê o que ainda não saiu.
+          <Link to="/roteiro" className="font-semibold underline">Ver o andamento ao vivo em Roteiro</Link>
+        </p>
+      )}
       <PainelNop avaliacao={todas ? null : avaliacoes.get(data) ?? null} todasAsDatas={todas} parametros={nop}
         podeAplicar={liberar} podeAjustar={pode('planejamento.editar')}
         onReordenar={naOrdem => acoes.reordenar(naOrdem)}

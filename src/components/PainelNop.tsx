@@ -50,7 +50,7 @@ const ICONE: Record<Aviso['gravidade'], React.ReactNode> = {
   dica: <Info size={13} className="mt-0.5 shrink-0 text-slate-400" />,
 }
 
-function ListaDeAvisos({ avisos }: { avisos: Aviso[] }) {
+export function ListaDeAvisos({ avisos }: { avisos: Aviso[] }) {
   if (!avisos.length) return null
   return (
     <ul className="space-y-1">

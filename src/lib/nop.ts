@@ -228,12 +228,22 @@ export function paradasDe(itens: Demanda[]): Demanda[][] {
   return [...m.values()]
 }
 
+/** De onde a simulação parte: por padrão, da base no início do expediente. */
+export interface PontoDePartida {
+  /** Minutos do dia. */
+  min: number
+  de: Ponto
+  almocou: boolean
+  /** A primeira parada já foi começada ali: sem deslocamento nem o tempo fixo de chegar. */
+  primeiraJaComecada?: boolean
+}
+
 /** O dia simulado de um roteiro, com as paradas na ordem dada. */
-export function simular(paradas: Demanda[][], p: ParametrosNop): Simulacao {
+export function simular(paradas: Demanda[][], p: ParametrosNop, partida?: PontoDePartida): Simulacao {
   const meioDia = 12 * 60
-  let t = paraMinutos(p.inicio)
-  let onde: Ponto = 'BASE'
-  let almocou = false
+  let t = partida?.min ?? paraMinutos(p.inicio)
+  let onde: Ponto = partida?.de ?? 'BASE'
+  let almocou = partida?.almocou ?? false
   let atend = 0
   let desloc = 0
   const out: ParadaSimulada[] = []
@@ -242,16 +252,17 @@ export function simular(paradas: Demanda[][], p: ParametrosNop): Simulacao {
     const regiao = regiaoDe(d0.local)
     let almocoAntes = false
     // O almoço entra entre duas paradas, quando o relógio já passou do meio-dia.
-    if (!almocou && t >= meioDia && i > 0) {
+    if (!almocou && t >= meioDia && (i > 0 || (partida && !partida.primeiraJaComecada))) {
       t += p.almocoMin
       almocou = true
       almocoAntes = true
     }
-    const ida = deslocamento(onde, regiao, p)
+    const jaAli = i === 0 && !!partida?.primeiraJaComecada
+    const ida = jaAli ? 0 : deslocamento(onde, regiao, p)
     t += ida
     desloc += ida
     const chegada = t
-    const a = atendimento(itens, p)
+    const a = jaAli ? Math.max(0, atendimento(itens, p) - p.porParadaMin) : atendimento(itens, p)
     t += a
     atend += a
     out.push({

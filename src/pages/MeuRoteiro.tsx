@@ -23,6 +23,9 @@ import { useEncerradas } from '../hooks/useEncerradas'
 import { ModalPendente } from '../components/ModalPendente'
 import { ModalFeitoNoLocal } from '../components/FeitoNoLocal'
 import { listarFeitos, type FeitoNoLocal } from '../lib/feito-no-local'
+import { LinhaDoAndamento, useAgora } from '../components/AndamentoNop'
+import { useParametrosNop } from '../components/PainelNop'
+import { andamentoDoTecnico, noRelogio, type Andamento } from '../lib/nop-andamento'
 import { EspelhoRoteiro } from '../components/EspelhoRoteiro'
 import { usePrint } from '../components/Print'
 import { BadgeTipo, Select, Vazio, cx } from '../components/ui'
@@ -80,6 +83,15 @@ export function MeuRoteiro() {
   const feitas = todas.filter(d => d.status === 'FINALIZADO').length
   const feitasNoLocal = todas.filter(d => noLocal.has(d.id) || d.origem === 'NO_LOCAL').length
   const veiculo = todas.find(d => d.veiculo)?.veiculo
+
+  // NOP ao vivo (fase 2): como o dia dele está indo, e quando volta. Só hoje.
+  const nop = useParametrosNop()
+  const agora = useAgora()
+  const andamento: Andamento | null = useMemo(() => {
+    if (data !== hojeISO() || !tecnicoId || !todas.length) return null
+    const naoDeu = demandas.filter(d => d.reagendado_de_tecnico_id === tecnicoId && d.reagendado_de_data === data).length
+    return andamentoDoTecnico(tecnico ?? { id: tecnicoId, nome: 'Técnico' }, data, todas, nop.parametros, noRelogio(agora), { noLocal, naoDeu })
+  }, [data, tecnicoId, tecnico, todas, demandas, nop.parametros, agora, noLocal])
   const naRua = abertas.some(d => d.status === 'EM_DESLOCAMENTO')
 
   const run = async (fn: () => Promise<unknown>, msg: string) => {
@@ -127,7 +139,7 @@ export function MeuRoteiro() {
     <div className="mx-auto max-w-3xl px-3 pb-24 pt-3 sm:px-4">
       <Cabecalho
         tecnico={tecnico} veiculo={veiculo ?? undefined} data={data} onData={setData}
-        feitas={feitas} total={todas.length} naRua={naRua} noLocal={feitasNoLocal}
+        feitas={feitas} total={todas.length} naRua={naRua} noLocal={feitasNoLocal} andamento={andamento}
         podeTrocar={!meuTec} tecnicos={tecnicos} tecnicoId={tecnicoId} onTecnico={escolher}
         onImprimir={todas.length ? () => imprimir(<EspelhoRoteiro tecnico={tecnico} data={data} itens={todas} />) : undefined}
         onIniciar={executar && abertas.some(d => d.status !== 'EM_DESLOCAMENTO') ? () => run(() => acoes.iniciarRota(abertas), 'Boa rota!') : undefined}
@@ -184,11 +196,13 @@ export function MeuRoteiro() {
 }
 
 // ---------------------------------------------------------------- cabeçalho fixo do dia
-function Cabecalho({ tecnico, veiculo, data, onData, feitas, total, naRua, noLocal, podeTrocar, tecnicos, tecnicoId, onTecnico, onImprimir, onIniciar }: {
+function Cabecalho({ tecnico, veiculo, data, onData, feitas, total, naRua, noLocal, andamento, podeTrocar, tecnicos, tecnicoId, onTecnico, onImprimir, onIniciar }: {
   tecnico: Tecnico | undefined; veiculo: string | undefined; data: string; onData(v: string): void
   feitas: number; total: number; naRua: boolean
   /** Quantas das concluídas entraram pelo "+ Fiz a mais aqui". */
   noLocal: number
+  /** O NOP ao vivo, só hoje. */
+  andamento: Andamento | null
   podeTrocar: boolean; tecnicos: Tecnico[]; tecnicoId: string; onTecnico(id: string): void
   onImprimir?(): void; onIniciar?(): void
 }) {
@@ -219,6 +233,7 @@ function Cabecalho({ tecnico, veiculo, data, onData, feitas, total, naRua, noLoc
         <div className="mt-3 h-2 overflow-hidden rounded-full bg-white/15">
           <div className="h-full rounded-full bg-acento-500 transition-[width] duration-500" style={{ width: `${pct}%` }} />
         </div>
+        {andamento && <div className="mt-2"><LinhaDoAndamento a={andamento} /></div>}
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-2 bg-black/15 px-3 py-2.5">
