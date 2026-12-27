@@ -4,6 +4,7 @@
 import { db } from './index'
 import type { SupabaseDb } from './supabaseDb'
 import { parametrosCompletos, type ParametrosNop } from './nop'
+import type { Demanda } from './types'
 
 const TABELA = 'nop_parametros'
 const supa = () => (db.modo === 'supabase' ? (db as unknown as SupabaseDb).client : null)
@@ -48,4 +49,29 @@ export async function gravarParametrosNop(p: ParametrosNop): Promise<void> {
     if (error.code === '42501') throw new Error('Só o ADMIN e o PCM ajustam os tempos do NOP.')
     throw new Error(error.message)
   }
+}
+
+/**
+ * As demandas concluídas num período (pela data do roteiro), para o NOP
+ * aprender (fase 3). O Supabase devolve no máximo mil linhas por pedido: lê em
+ * páginas, até 20 mil.
+ */
+export async function lerConcluidas(desde: string, ate: string): Promise<Demanda[]> {
+  const c = supa()
+  if (!c) {
+    const todas = await db.select<Demanda>('demandas', { in: { status: ['FINALIZADO'] } })
+    return todas.filter(d => d.data_planejada && d.data_planejada >= desde && d.data_planejada <= ate && d.finalizado_em && d.tecnico_id)
+  }
+  const out: Demanda[] = []
+  const pagina = 1000
+  for (let de = 0; de < 20_000; de += pagina) {
+    const { data, error } = await c.from('demandas').select('*')
+      .eq('status', 'FINALIZADO').not('tecnico_id', 'is', null).not('finalizado_em', 'is', null)
+      .gte('data_planejada', desde).lte('data_planejada', ate)
+      .order('id').range(de, de + pagina - 1)
+    if (error) throw new Error(error.message)
+    out.push(...((data ?? []) as Demanda[]))
+    if (!data || data.length < pagina) break
+  }
+  return out
 }

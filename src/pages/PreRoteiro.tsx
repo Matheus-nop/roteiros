@@ -89,7 +89,7 @@ export function PreRoteiro() {
           <Link to="/roteiro" className="font-semibold underline">Ver o andamento ao vivo em Roteiro</Link>
         </p>
       )}
-      <PainelNop avaliacao={todas ? null : avaliacoes.get(data) ?? null} todasAsDatas={todas} parametros={nop}
+      <PainelNop avaliacao={todas ? null : avaliacoes.get(data) ?? null} todasAsDatas={todas} parametros={nop} tecnicos={tecnicos}
         podeAplicar={liberar} podeAjustar={pode('planejamento.editar')}
         onReordenar={naOrdem => acoes.reordenar(naOrdem)}
         onMover={async (ids, tecnicoId, veiculo, novaOrdem) => { await acoes.atribuir(ids, { tecnico_id: tecnicoId, veiculo }); await acoes.reordenar(novaOrdem) }} />
