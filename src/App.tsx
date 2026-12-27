@@ -28,6 +28,7 @@ const Roteiro = tela(() => import('./pages/Roteiro'), 'Roteiro')
 const ImpTecnico = tela(() => import('./pages/ImpTecnico'), 'ImpTecnico')
 const Pendencias = tela(() => import('./pages/Pendencias'), 'Pendencias')
 const Treinamentos = tela(() => import('./pages/Treinamentos'), 'Treinamentos')
+const FeitoNoLocal = tela(() => import('./pages/FeitoNoLocal'), 'FeitoNoLocal')
 const Tecnicos = tela(() => import('./pages/Tecnicos'), 'Tecnicos')
 const Cadastros = tela(() => import('./pages/Cadastros'), 'Cadastros')
 const Historico = tela(() => import('./pages/Historico'), 'Historico')
@@ -67,6 +68,7 @@ function Protegido() {
           <Route path="historico" element={<Historico />} />
           <Route path="relatorios" element={<Relatorios />} />
           <Route path="documentos" element={<Documentos />} />
+          <Route path="feito-no-local" element={<FeitoNoLocal />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>

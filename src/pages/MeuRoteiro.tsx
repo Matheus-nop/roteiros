@@ -12,7 +12,7 @@
 //
 // O que o técnico NÃO faz aqui: fechar o roteiro do dia (é do PCM/expedição, e a RLS
 // nem deixaria gravar o fechamento) e mexer em roteiro de outra pessoa.
-import { Check, ChevronDown, Clock, FileSignature, MapPin, Navigation, Play, Printer, CheckCircle2, CircleDashed, Undo2, X } from 'lucide-react'
+import { Check, ChevronDown, Clock, FileSignature, MapPin, Navigation, Play, Plus, Printer, CheckCircle2, CircleDashed, Undo2, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { listarRascunhos, type Rascunho } from '../lib/documentos'
 import { useNavigate } from 'react-router-dom'
@@ -21,6 +21,8 @@ import { useData } from '../hooks/useData'
 import { useToast } from '../hooks/useToast'
 import { useEncerradas } from '../hooks/useEncerradas'
 import { ModalPendente } from '../components/ModalPendente'
+import { ModalFeitoNoLocal } from '../components/FeitoNoLocal'
+import { listarFeitos, type FeitoNoLocal } from '../lib/feito-no-local'
 import { EspelhoRoteiro } from '../components/EspelhoRoteiro'
 import { usePrint } from '../components/Print'
 import { BadgeTipo, Select, Vazio, cx } from '../components/ui'
@@ -29,7 +31,7 @@ import { addDias, agrupar, chaveParada, fmtData, fmtPatrimonio, hojeISO, horaDe,
 import type { Demanda, Tecnico } from '../lib/types'
 
 export function MeuRoteiro() {
-  const { demandas, tecnicos, acoes, tecnicoPorId } = useData()
+  const { demandas, tecnicos, equipamentos, acoes, tecnicoPorId } = useData()
   const { usuario, pode } = useAuth()
   const { toast, erro } = useToast()
   const { imprimir } = usePrint()
@@ -48,6 +50,18 @@ export function MeuRoteiro() {
 
   const encerradas = useEncerradas(useMemo(() => [data], [data]), tecnicoId)
 
+  // O feito no local (0035): o que entrou pelo "+ Fiz a mais aqui", e a parada aberta nele.
+  const [feitos, setFeitos] = useState<FeitoNoLocal[]>([])
+  const [fizAMais, setFizAMais] = useState<Demanda[] | null>(null)
+  const [recarregarFeitos, setRecarregarFeitos] = useState(0)
+  useEffect(() => {
+    let vivo = true
+    if (tecnicoId) listarFeitos({ datas: [data], tecnicoId }).then(f => { if (vivo) setFeitos(f) }).catch(() => null)
+    return () => { vivo = false }
+  }, [tecnicoId, data, recarregarFeitos])
+  const noLocal = useMemo(() => new Set(feitos.map(f => f.demanda_id)), [feitos])
+  const escritorio = usuario?.perfil.papel === 'ADMIN' || usuario?.perfil.papel === 'PCM'
+
   // O documento já pronto (rascunho de chamado, 0031): o card abre nele, e não num em branco.
   const [rascunhos, setRascunhos] = useState<Rascunho[]>([])
   useEffect(() => { let vivo = true; listarRascunhos().then(r => { if (vivo) setRascunhos(r) }); return () => { vivo = false } }, [tecnicoId, data])
@@ -64,6 +78,7 @@ export function MeuRoteiro() {
   const todas = useMemo(() => [...abertas, ...encerradas].sort(ordenarParadas), [abertas, encerradas])
   const paradas = useMemo(() => Array.from(agrupar(todas, chaveParada).values()), [todas])
   const feitas = todas.filter(d => d.status === 'FINALIZADO').length
+  const feitasNoLocal = todas.filter(d => noLocal.has(d.id) || d.origem === 'NO_LOCAL').length
   const veiculo = todas.find(d => d.veiculo)?.veiculo
   const naRua = abertas.some(d => d.status === 'EM_DESLOCAMENTO')
 
@@ -112,7 +127,7 @@ export function MeuRoteiro() {
     <div className="mx-auto max-w-3xl px-3 pb-24 pt-3 sm:px-4">
       <Cabecalho
         tecnico={tecnico} veiculo={veiculo ?? undefined} data={data} onData={setData}
-        feitas={feitas} total={todas.length} naRua={naRua}
+        feitas={feitas} total={todas.length} naRua={naRua} noLocal={feitasNoLocal}
         podeTrocar={!meuTec} tecnicos={tecnicos} tecnicoId={tecnicoId} onTecnico={escolher}
         onImprimir={todas.length ? () => imprimir(<EspelhoRoteiro tecnico={tecnico} data={data} itens={todas} />) : undefined}
         onIniciar={executar && abertas.some(d => d.status !== 'EM_DESLOCAMENTO') ? () => run(() => acoes.iniciarRota(abertas), 'Boa rota!') : undefined}
@@ -125,7 +140,8 @@ export function MeuRoteiro() {
       <div className="mt-3 space-y-2.5">
         {paradas.map((its, i) => (
           <Parada key={its[0].id} itens={its} numero={i + 1}
-            executar={executar} rascunhoDa={rascunhoDa}
+            executar={executar} rascunhoDa={rascunhoDa} noLocal={noLocal}
+            onFizAMais={executar ? () => setFizAMais(its) : undefined}
             onFinalizar={lista => {
               // Sem toast: a barra do rodapé já diz o que aconteceu, e o aviso cairia
               // exatamente em cima do botão "Desfazer" nos primeiros segundos — que é
@@ -137,6 +153,13 @@ export function MeuRoteiro() {
             onDesfazer={executar ? d => desfazer([{ ...d, status: statusEmRota(), finalizado_em: null }]) : undefined} />
         ))}
       </div>
+
+      {fizAMais && tecnicoId && (
+        <ModalFeitoNoLocal parada={fizAMais} tecnicoId={tecnicoId} data={data} demandas={demandas} equipamentos={equipamentos} tecnicos={tecnicos}
+          escritorio={escritorio} usuarioNome={usuario?.perfil.nome ?? null}
+          onFechar={() => setFizAMais(null)}
+          onLancado={() => { setFizAMais(null); setRecarregarFeitos(n => n + 1); run(async () => {}, '') }} />
+      )}
 
       {/* Reagendar tira o item do dia — pode ter sido o último em rota, então revalida o arquivo. */}
       {pendente && <ModalPendente itens={pendente} titulo="Não deu para fazer"
@@ -161,9 +184,11 @@ export function MeuRoteiro() {
 }
 
 // ---------------------------------------------------------------- cabeçalho fixo do dia
-function Cabecalho({ tecnico, veiculo, data, onData, feitas, total, naRua, podeTrocar, tecnicos, tecnicoId, onTecnico, onImprimir, onIniciar }: {
+function Cabecalho({ tecnico, veiculo, data, onData, feitas, total, naRua, noLocal, podeTrocar, tecnicos, tecnicoId, onTecnico, onImprimir, onIniciar }: {
   tecnico: Tecnico | undefined; veiculo: string | undefined; data: string; onData(v: string): void
   feitas: number; total: number; naRua: boolean
+  /** Quantas das concluídas entraram pelo "+ Fiz a mais aqui". */
+  noLocal: number
   podeTrocar: boolean; tecnicos: Tecnico[]; tecnicoId: string; onTecnico(id: string): void
   onImprimir?(): void; onIniciar?(): void
 }) {
@@ -187,6 +212,7 @@ function Cabecalho({ tecnico, veiculo, data, onData, feitas, total, naRua, podeT
           <div className="shrink-0 text-right">
             <div className="text-[26px] font-black leading-none tabular-nums">{feitas}<span className="text-[15px] font-bold text-white/60">/{total}</span></div>
             <div className="text-[10px] font-semibold uppercase tracking-wider text-white/60">concluídas</div>
+            {noLocal > 0 && <div className="mt-0.5 text-[10.5px] font-bold text-acento-400">{noLocal} feita{noLocal === 1 ? '' : 's'} no local</div>}
           </div>
         </div>
 
@@ -222,8 +248,11 @@ function Cabecalho({ tecnico, veiculo, data, onData, feitas, total, naRua, podeT
 }
 
 // ---------------------------------------------------------------- uma parada (cliente + local)
-function Parada({ itens, numero, executar, rascunhoDa, onFinalizar, onPendente, onDesfazer }: {
+function Parada({ itens, numero, executar, rascunhoDa, noLocal, onFizAMais, onFinalizar, onPendente, onDesfazer }: {
   itens: Demanda[]; numero: number; executar: boolean
+  /** Demandas que entraram pelo "+ Fiz a mais aqui" (0035). */
+  noLocal: Set<string>
+  onFizAMais?(): void
   /** demanda → rascunho do chamado que a abriu (o documento já preenchido). */
   rascunhoDa: Map<string, string>
   onFinalizar(lista: Demanda[]): void; onPendente(lista: Demanda[]): void
@@ -260,7 +289,7 @@ function Parada({ itens, numero, executar, rascunhoDa, onFinalizar, onPendente, 
 
       {aberta && (
         <div className="divide-y divide-slate-100 border-t border-slate-100">
-          {itens.map(d => <Item key={d.id} d={d} executar={executar} onFinalizar={() => onFinalizar([d])} onPendente={() => onPendente([d])} onDesfazer={onDesfazer}
+          {itens.map(d => <Item key={d.id} d={d} noLocal={noLocal.has(d.id) || d.origem === 'NO_LOCAL'} executar={executar} onFinalizar={() => onFinalizar([d])} onPendente={() => onPendente([d])} onDesfazer={onDesfazer}
             documentoPronto={rascunhoDa.has(d.id)}
             onDocumento={() => rascunhoDa.has(d.id)
               ? nav(`/documentos?rascunho=${rascunhoDa.get(d.id)}`)
@@ -280,6 +309,15 @@ function Parada({ itens, numero, executar, rascunhoDa, onFinalizar, onPendente, 
             </div>
           )}
 
+          {onFizAMais && (
+            <div className="px-3 pt-3">
+              <button onClick={onFizAMais}
+                className="toque flex w-full items-center justify-center gap-2 rounded-xl bg-white py-2.5 text-[13.5px] font-bold text-slate-700 ring-1 ring-dashed ring-slate-300 transition hover:bg-slate-50">
+                <Plus size={16} />Fiz a mais aqui
+              </button>
+            </div>
+          )}
+
           {executar && abertos.length > 1 && (
             <div className="p-3">
               <button onClick={() => onFinalizar(abertos)}
@@ -295,8 +333,8 @@ function Parada({ itens, numero, executar, rascunhoDa, onFinalizar, onPendente, 
 }
 
 // ---------------------------------------------------------------- um item dentro da parada
-function Item({ d, executar, onFinalizar, onPendente, onDesfazer, onDocumento, documentoPronto }: {
-  d: Demanda; executar: boolean; onFinalizar(): void; onPendente(): void
+function Item({ d, noLocal, executar, onFinalizar, onPendente, onDesfazer, onDocumento, documentoPronto }: {
+  d: Demanda; noLocal?: boolean; executar: boolean; onFinalizar(): void; onPendente(): void
   onDesfazer?(d: Demanda): void
   onDocumento(): void
   documentoPronto?: boolean
@@ -315,6 +353,7 @@ function Item({ d, executar, onFinalizar, onPendente, onDesfazer, onDocumento, d
           <div className={cx('text-[14px] font-semibold leading-snug', encerrado ? 'text-slate-400 line-through' : 'text-slate-800')}>{d.equipamento_nome ?? '—'}</div>
           <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-slate-500">
             <BadgeTipo tipo={d.tipo} />
+            {noLocal && <span className="rounded-full bg-violet-50 px-1.5 py-0.5 text-[10.5px] font-bold text-violet-800 ring-1 ring-violet-200">feito no local</span>}
             <span className={d.patrimonio ? 'font-mono font-semibold text-slate-700' : ''}>{fmtPatrimonio(d)}</span>
             <span className="om">OS {d.om ?? '—'}</span>
             {d.status_separacao !== 'SEPARADO' && !encerrado && <span className="font-semibold text-amber-700">material não separado</span>}

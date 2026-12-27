@@ -1,5 +1,5 @@
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
-import { PackageSearch, ListChecks, BarChart3, LayoutDashboard, Inbox, CalendarRange, Route, PackageCheck, Truck, Map, ClipboardCheck, Clock, Users, Database, History, Archive, GraduationCap, LogOut, RefreshCw, Plus, ChevronDown, Menu, X, Wifi, WifiOff, Smartphone, DownloadCloud, FileSignature } from 'lucide-react'
+import { PackageSearch, ListChecks, BarChart3, LayoutDashboard, Inbox, CalendarRange, Route, PackageCheck, Truck, Map, ClipboardCheck, Clock, Users, Database, History, Archive, GraduationCap, LogOut, RefreshCw, Plus, ChevronDown, Menu, X, Wifi, WifiOff, Smartphone, DownloadCloud, FileSignature, ListPlus } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Marca } from './Logo'
 import { useAuth } from '../hooks/useAuth'
@@ -33,6 +33,7 @@ const MENU: ItemMenu[] = [
   { to: '/pre-carga', rotulo: 'Pré-carga', icone: Truck, papeis: ['ADMIN', 'PCM', 'EXPEDICAO'] },
   { to: '/roteiro', rotulo: 'Roteiro', icone: Map, papeis: ['ADMIN', 'PCM', 'COMERCIAL', 'EXPEDICAO'] },
   { to: '/imp-tecnico', rotulo: 'Imp. técnico', icone: ClipboardCheck, papeis: ['ADMIN', 'PCM'] },
+  { to: '/feito-no-local', rotulo: 'Feito no local', icone: ListPlus, papeis: ['ADMIN', 'PCM'] },
   { to: '/pendencias', rotulo: 'Pendências', icone: Clock, papeis: ['ADMIN', 'PCM', 'COMERCIAL'] },
   { to: '/treinamentos', rotulo: 'Treinamentos', icone: GraduationCap, papeis: ['ADMIN', 'PCM', 'COMERCIAL'] },
   { to: '/arquivo', rotulo: 'Arquivo', icone: Archive, papeis: ['ADMIN', 'PCM', 'COMERCIAL'], sep: true },
