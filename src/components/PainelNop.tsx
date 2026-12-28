@@ -154,7 +154,7 @@ export function PainelNop({ avaliacao, parametros, podeAplicar, podeAjustar, onR
                       <div className="space-y-2 bg-slate-50/60 px-3 pb-3 pt-1">
                         <ListaDeAvisos avisos={r.avisos} />
                         <ol className="space-y-0.5 text-[12.5px] text-slate-700">
-                          <li className="text-slate-500">{p.inicio} · sai da base em Nova Iguaçu</li>
+                          <li className="text-slate-500">{r.saida} · sai da base em Nova Iguaçu{r.saida !== p.inicio ? ' (a saída dele)' : ''}</li>
                           {r.sim.paradas.map(x => (
                             <li key={x.n}>
                               {x.almocoAntes && <div className="text-slate-500">· almoço ({duracao(p.almocoMin)})</div>}
@@ -189,7 +189,7 @@ export function PainelNop({ avaliacao, parametros, podeAplicar, podeAjustar, onR
 
           <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2 text-[11.5px] text-slate-500">
             <span className="min-w-0 flex-1">
-              Como o NOP conta: sai {p.inicio} da base em Nova Iguaçu e volta até {p.fim}, {duracao(p.almocoMin)} de almoço, {p.porParadaMin} min por parada,
+              Como o NOP conta: sai {p.inicio} da base{Object.keys(p.saidaPorTecnico).length ? ` (ou na saída de cada técnico)` : ''} em Nova Iguaçu e volta até {p.fim}, {duracao(p.almocoMin)} de almoço, {p.porParadaMin} min por parada,
               manutenção {p.porTipo['MANUTENÇÃO']} min e troca {p.porTipo.TROCA} min por equipamento; o deslocamento sai da região do local.
               {parametros.em ? ` Ajustado${parametros.por ? ` por ${parametros.por}` : ''} em ${fmtData(parametros.em.slice(0, 10))}.` : ' Tempos padrão.'}
             </span>
@@ -204,7 +204,7 @@ export function PainelNop({ avaliacao, parametros, podeAplicar, podeAjustar, onR
         onConfirmar={() => { const s = confirmar!; setConfirmar(null); aplicar(s) }} />
       {aprendendo && <AprendizadoNop atual={p} tecnicos={tecnicos} podeAplicar={podeAjustar} onFechar={() => setAprendendo(false)}
         onAplicado={() => { setAprendendo(false); parametros.recarregar() }} />}
-      {ajustando && <AjustarTempos atual={p} semTabela={parametros.semTabela} onFechar={() => setAjustando(false)}
+      {ajustando && <AjustarTempos atual={p} tecnicos={tecnicos} semTabela={parametros.semTabela} onFechar={() => setAjustando(false)}
         onGravado={() => { setAjustando(false); parametros.recarregar(); toast('Tempos do NOP ajustados.') }} />}
     </section>
   )
@@ -217,7 +217,7 @@ const ROTULO_TIPO: [Tipo, string][] = [
   ['SOMENTE ASSINATURA', 'Somente assinatura'], ['IDENTIFICAÇÃO', 'Identificação'],
 ]
 
-function AjustarTempos({ atual, semTabela, onFechar, onGravado }: { atual: ParametrosNop; semTabela: boolean; onFechar(): void; onGravado(): void }) {
+function AjustarTempos({ atual, semTabela, tecnicos, onFechar, onGravado }: { atual: ParametrosNop; semTabela: boolean; tecnicos: Tecnico[]; onFechar(): void; onGravado(): void }) {
   const { erro } = useToast()
   const [p, setP] = useState<ParametrosNop>(atual)
   const [gravando, setGravando] = useState(false)
@@ -240,6 +240,19 @@ function AjustarTempos({ atual, semTabela, onFechar, onGravado }: { atual: Param
         <Campo rotulo="Volta até"><Input type="time" value={p.fim} onChange={e => setP({ ...p, fim: e.target.value })} /></Campo>
         <Campo rotulo="Almoço (min)"><Input inputMode="numeric" value={p.almocoMin} onChange={e => setP({ ...p, almocoMin: num(e.target.value) })} /></Campo>
         <Campo rotulo="Apertado abaixo de (min)"><Input inputMode="numeric" value={p.folgaApertadoMin} onChange={e => setP({ ...p, folgaApertadoMin: num(e.target.value) })} /></Campo>
+      </div>
+      <h3 className="mb-1 mt-4 text-[12px] font-bold uppercase tracking-wider text-slate-500">Saída de cada técnico</h3>
+      <p className="mb-2 text-[12px] text-slate-500">Em branco, vale a saída geral. No dia, o NOP conta da hora em que o técnico tocou "Iniciar rota".</p>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {tecnicos.filter(t => t.ativo || p.saidaPorTecnico[t.id]).map(t => (
+          <Campo key={t.id} rotulo={t.nome}>
+            <Input type="time" value={p.saidaPorTecnico[t.id] ?? ''} onChange={e => {
+              const s = { ...p.saidaPorTecnico }
+              if (e.target.value) s[t.id] = e.target.value; else delete s[t.id]
+              setP({ ...p, saidaPorTecnico: s })
+            }} />
+          </Campo>
+        ))}
       </div>
       <h3 className="mb-2 mt-4 text-[12px] font-bold uppercase tracking-wider text-slate-500">Na parada</h3>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">

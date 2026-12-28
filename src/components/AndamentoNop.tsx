@@ -4,6 +4,8 @@ import { Bot, CheckCircle2, ChevronDown, ChevronRight, CircleDashed, Clock, Radi
 import { useEffect, useState } from 'react'
 import { duracao, paraHora, paraMinutos, type ParametrosNop } from '../lib/nop'
 import type { Andamento, AndamentoDoDia, Ritmo, SituacaoAoVivo } from '../lib/nop-andamento'
+import type { Inicios } from '../lib/nop-inicio'
+import { lerInicios } from '../lib/nop-parametros'
 import { COR_SITUACAO, ListaDeAvisos } from './PainelNop'
 import { cx } from './ui'
 
@@ -17,6 +19,21 @@ export function useAgora(): Date {
     return () => clearInterval(id)
   }, [])
   return agora
+}
+
+/**
+ * A hora em que cada técnico tocou "Iniciar rota" hoje. Relê quando `gatilho`
+ * muda (a tela passa quantos itens estão em rota: alguém saiu, muda).
+ */
+export function useIniciosDoDia(data: string | null, gatilho: number): Inicios {
+  const [inicios, setInicios] = useState<Inicios>(new Map())
+  useEffect(() => {
+    if (!data) { setInicios(new Map()); return }
+    let vivo = true
+    lerInicios(data, data).then(i => { if (vivo) setInicios(i) }).catch(() => null)
+    return () => { vivo = false }
+  }, [data, gatilho])
+  return inicios
 }
 
 export const ROTULO_RITMO: Record<Ritmo, { texto: string; chip: string }> = {
@@ -60,6 +77,7 @@ export function LinhaDoAndamento({ a }: { a: Andamento }) {
       <Bot size={13} className="text-acento-400" />
       <b className="text-white">NOP:</b>
       <span>{ROTULO_RITMO[a.ritmo].texto.toLowerCase()}</span>
+      {a.saiuAs != null && <span>· saiu {paraHora(a.saiuAs)}</span>}
       <span>· {textoDaVolta(a)}</span>
       {a.ritmo !== 'concluido' && a.ritmo !== 'fora_do_horario' && a.situacao === 'estoura' && <span className="font-bold text-red-200">· passa do horário</span>}
     </div>
@@ -135,6 +153,11 @@ export function PainelAndamento({ dia, parametros }: { dia: AndamentoDoDia; para
                       <div className="space-y-2 bg-slate-50/60 px-3 pb-3 pt-1">
                         <ListaDeAvisos avisos={a.avisos} />
                         <ol className="space-y-0.5 text-[12.5px] text-slate-700">
+                          <li className="text-slate-500">
+                            {a.saiuAs != null
+                              ? <>Saiu da base às <b className="text-slate-700">{paraHora(a.saiuAs)}</b> (Iniciar rota){Math.abs(a.saiuAs - a.saidaPrevista) >= 5 ? ` · a saída prevista era ${paraHora(a.saidaPrevista)}` : ''}</>
+                              : <>Sem "Iniciar rota": o NOP conta da saída prevista, {paraHora(a.saidaPrevista)}</>}
+                          </li>
                           {a.paradas.map(x => (
                             <li key={x.n} className="flex flex-wrap items-baseline gap-x-1.5">
                               {x.estado === 'feita' ? <CheckCircle2 size={13} className="shrink-0 self-center text-emerald-600" />
@@ -166,8 +189,8 @@ export function PainelAndamento({ dia, parametros }: { dia: AndamentoDoDia; para
           )}
 
           <p className="border-t border-slate-100 pt-2 text-[11.5px] text-slate-500">
-            Como o NOP acompanha: a hora de cada "Concluí" do técnico contra a prevista na montagem, e a volta projetada de novo a partir da última parada
-            concluída. Sem GPS — quem não toca "Concluí" na hora parece atrasado. Atualiza sozinho a cada minuto.
+            Como o NOP acompanha: o dia conta da hora em que o técnico tocou "Iniciar rota" (sem ela, da saída prevista dele); a hora de cada "Concluí"
+            contra a prevista, e a volta projetada de novo a partir da última parada concluída. Sem GPS — quem não toca "Concluí" na hora parece atrasado. Atualiza sozinho a cada minuto.
           </p>
         </div>
       )}

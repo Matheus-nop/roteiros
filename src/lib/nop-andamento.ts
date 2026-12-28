@@ -9,8 +9,9 @@
 // —, mas o tempo que ele tomou aparece sozinho na hora real das conclusões.
 import { regiaoDe } from './regioes.ts'
 import type { Demanda, Tecnico } from './types.ts'
+import { chaveDoInicio, type Inicios } from './nop-inicio.ts'
 import {
-  chaveDaParada, deslocamento, duracao, paradasDe, paraHora, paraMinutos, simular,
+  chaveDaParada, deslocamento, duracao, paradasDe, paraHora, paraMinutos, paraOTecnico, simular,
   type Aviso, type ParametrosNop, type Ponto, type Simulacao,
 } from './nop.ts'
 
@@ -55,8 +56,12 @@ export interface Andamento {
   tecnicoId: string
   tecnico: string
   veiculo: string | null
-  /** O dia como foi montado: todas as paradas, da base às 07:00. */
+  /** O dia previsto: todas as paradas, da base, a partir da saída real (ou da típica). */
   plano: Simulacao
+  /** A hora em que tocou "Iniciar rota", quando tocou. */
+  saiuAs: number | null
+  /** A saída que se esperava dele (a típica do técnico, ou a geral). */
+  saidaPrevista: number
   paradas: ParadaNoAndamento[]
   paradasFeitas: number
   itensFeitos: number
@@ -106,14 +111,18 @@ export function andamentoDoTecnico(
   itens: Demanda[],
   p: ParametrosNop,
   agora: { data: string; min: number },
-  opcoes: { noLocal?: Set<string>; naoDeu?: number } = {},
+  opcoes: { noLocal?: Set<string>; naoDeu?: number; saiuAs?: number | null } = {},
 ): Andamento {
   const doLocal = (d: Demanda) => d.origem === 'NO_LOCAL' || !!opcoes.noLocal?.has(d.id)
   const validos = itens.filter(d => d.status !== 'CANCELADO')
   const doPlano = validos.filter(d => !doLocal(d)).sort(ordenar)
-  const plano = simular(paradasDe(doPlano), p)
+  // O dia conta a partir da saída real (Iniciar rota); sem ela, da saída típica do técnico.
+  const saiuAs = opcoes.saiuAs ?? null
+  const saidaPrevista = paraMinutos(paraOTecnico(p, tecnico.id).inicio)
+  const pt = paraOTecnico(p, tecnico.id, saiuAs)
+  const plano = simular(paradasDe(doPlano), pt)
   const fim = paraMinutos(p.fim)
-  const inicio = paraMinutos(p.inicio)
+  const inicio = paraMinutos(pt.inicio)
   // O dia já passou: o relógio para no fim dele. O que ainda não chegou: fica no começo.
   const relogio = agora.data > data ? 24 * 60 : agora.data < data ? 0 : agora.min
 
@@ -166,7 +175,7 @@ export function andamentoDoTecnico(
   const faltam = paradas.filter(x => x.estado !== 'feita')
   const restantes = emAndamentoAli ? [emAndamentoAli, ...faltam.filter(x => x !== emAndamentoAli)] : faltam
   const abertosDe = (x: ParadaNoAndamento) => x.itens.filter(d => !FECHADOS.has(d.status))
-  const reproj = simular(restantes.map(abertosDe), p, {
+  const reproj = simular(restantes.map(abertosDe), pt, {
     min: ultimaConclusao ?? inicio,
     de: onde,
     almocou,
@@ -191,7 +200,7 @@ export function andamentoDoTecnico(
   let ritmo: Ritmo
   if (concluido) ritmo = 'concluido'
   else if (foraDoHorario) ritmo = 'fora_do_horario'
-  else if (ultimaConclusao == null && !emRota && relogio >= inicio + TOLERANCIA_MIN) ritmo = 'nao_saiu'
+  else if (ultimaConclusao == null && !emRota && saiuAs == null && relogio >= inicio + TOLERANCIA_MIN) ritmo = 'nao_saiu'
   else if (proxima && relogio > proxima.saidaPrevista + Math.max(0, atrasoAteAqui(paradas)) + SEM_NOTICIA_MIN && relogio - (ultimaConclusao ?? inicio) > SEM_NOTICIA_MIN) ritmo = 'sem_noticia'
   else if (atrasoMin >= TOLERANCIA_MIN) ritmo = 'atrasado'
   else if (atrasoMin <= -TOLERANCIA_MIN) ritmo = 'adiantado'
@@ -205,7 +214,7 @@ export function andamentoDoTecnico(
     tecnicoId: tecnico.id,
     tecnico: tecnico.nome,
     veiculo: validos.find(d => d.veiculo)?.veiculo ?? tecnico.veiculo_padrao ?? null,
-    plano, paradas,
+    plano, paradas, saiuAs, saidaPrevista,
     paradasFeitas: paradas.filter(x => x.estado === 'feita').length,
     itensFeitos, itensTotal: doPlano.length + feitosNoLocal, feitosNoLocal, naoDeu: opcoes.naoDeu ?? 0,
     ultimaConclusao, voltaProjetada, folgaProjetada, atrasoMin, situacao, ritmo, avisos: [],
@@ -228,6 +237,9 @@ function volta(de: Ponto, p: ParametrosNop): number {
 function avisosDoAndamento(a: Andamento, p: ParametrosNop, relogio: number): Aviso[] {
   const out: Aviso[] = []
   const proxima = a.paradas.find(x => x.estado !== 'feita')
+  if (a.saiuAs != null && a.saiuAs - a.saidaPrevista >= 20) {
+    out.push({ gravidade: 'atencao', texto: `Saiu da base às ${paraHora(a.saiuAs)} — ${duracao(a.saiuAs - a.saidaPrevista)} depois do previsto (${paraHora(a.saidaPrevista)}). A previsão do dia conta a partir da saída.` })
+  }
   if (a.ritmo === 'nao_saiu') {
     out.push({ gravidade: 'atencao', texto: `Nenhuma conclusão e a rota não foi iniciada às ${paraHora(relogio)}. A 1ª parada estava prevista para terminar às ${paraHora(a.plano.paradas[0]?.saida ?? 0)}.` })
   }
@@ -280,7 +292,7 @@ export function andamentoDoDia(
   tecnicos: Tecnico[],
   p: ParametrosNop,
   agora: Date = new Date(),
-  opcoes: { noLocal?: Set<string>; naoDeu?: Demanda[] } = {},
+  opcoes: { noLocal?: Set<string>; naoDeu?: Demanda[]; inicios?: Inicios } = {},
 ): AndamentoDoDia {
   const relogio = noRelogio(agora)
   const porTec = new Map<string, Demanda[]>()
@@ -298,7 +310,9 @@ export function andamentoDoDia(
     .filter(([, its]) => its.some(d => d.status !== 'CANCELADO'))
     .map(([tid, its]) => {
       const t = tecnicos.find(x => x.id === tid) ?? { id: tid, nome: 'Técnico', veiculo_padrao: null }
-      return andamentoDoTecnico(t, data, its, p, relogio, { noLocal: opcoes.noLocal, naoDeu: naoDeuPorTec.get(tid) })
+      return andamentoDoTecnico(t, data, its, p, relogio, {
+        noLocal: opcoes.noLocal, naoDeu: naoDeuPorTec.get(tid), saiuAs: opcoes.inicios?.get(chaveDoInicio(tid, data)) ?? null,
+      })
     })
     .sort((a, b) => a.tecnico.localeCompare(b.tecnico, 'pt-BR'))
 

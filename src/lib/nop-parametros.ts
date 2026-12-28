@@ -5,6 +5,7 @@ import { db } from './index'
 import type { SupabaseDb } from './supabaseDb'
 import { parametrosCompletos, type ParametrosNop } from './nop'
 import type { Demanda } from './types'
+import { iniciosDosRoteiros, type Inicios, type PassagemParaARua } from './nop-inicio'
 
 const TABELA = 'nop_parametros'
 const supa = () => (db.modo === 'supabase' ? (db as unknown as SupabaseDb).client : null)
@@ -74,4 +75,29 @@ export async function lerConcluidas(desde: string, ate: string): Promise<Demanda
     if (!data || data.length < pagina) break
   }
   return out
+}
+
+/** As saídas para a rua (Iniciar rota) de um período, pelo histórico. */
+export async function lerInicios(desde: string, ate: string): Promise<Inicios> {
+  const c = supa()
+  if (!c) {
+    const hs = await db.select<{ alterado_em: string; status_anterior: string | null; status_novo: string | null; snapshot: Partial<Demanda> }>('historico')
+    return iniciosDosRoteiros(hs
+      .filter(h => h.status_novo === 'EM_DESLOCAMENTO' && h.status_anterior !== 'EM_DESLOCAMENTO')
+      .map(h => ({ alterado_em: h.alterado_em, tecnico_id: h.snapshot?.tecnico_id ?? null, data_planejada: h.snapshot?.data_planejada ?? null }))
+      .filter(l => l.data_planejada && l.data_planejada >= desde && l.data_planejada <= ate))
+  }
+  const linhas: PassagemParaARua[] = []
+  const pagina = 1000
+  for (let de = 0; de < 20_000; de += pagina) {
+    const { data, error } = await c.from('historico')
+      .select('alterado_em, tecnico_id:snapshot->>tecnico_id, data_planejada:snapshot->>data_planejada')
+      .eq('status_novo', 'EM_DESLOCAMENTO').neq('status_anterior', 'EM_DESLOCAMENTO')
+      .gte('alterado_em', `${desde}T00:00:00-03:00`).lte('alterado_em', `${ate}T23:59:59-03:00`)
+      .order('alterado_em').range(de, de + pagina - 1)
+    if (error) throw new Error(error.message)
+    linhas.push(...((data ?? []) as unknown as PassagemParaARua[]))
+    if (!data || data.length < pagina) break
+  }
+  return iniciosDosRoteiros(linhas)
 }

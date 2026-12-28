@@ -8,7 +8,8 @@ import { useToast } from '../hooks/useToast'
 import { addDias, fmtData, hojeISO } from '../lib/format'
 import { duracao, type ParametrosNop } from '../lib/nop'
 import { aprender, comAsPropostas, MINIMO_DE_AMOSTRAS, provar, type Aprendizado, type Proposta } from '../lib/nop-aprendizado'
-import { gravarParametrosNop, lerConcluidas } from '../lib/nop-parametros'
+import { gravarParametrosNop, lerConcluidas, lerInicios } from '../lib/nop-parametros'
+import type { Inicios } from '../lib/nop-inicio'
 import type { Demanda, Tecnico } from '../lib/types'
 import { Botao, Modal, Select, cx } from './ui'
 
@@ -31,6 +32,7 @@ export function AprendizadoNop({ atual, tecnicos, podeAplicar, onFechar, onAplic
   const { toast, erro } = useToast()
   const [dias, setDias] = useState<(typeof PERIODOS)[number]>(60)
   const [concluidas, setConcluidas] = useState<Demanda[] | null>(null)
+  const [inicios, setInicios] = useState<Inicios>(new Map())
   const [falha, setFalha] = useState<string | null>(null)
   const [marcadas, setMarcadas] = useState<Set<Proposta['chave']>>(new Set())
   const [gravando, setGravando] = useState(false)
@@ -40,17 +42,20 @@ export function AprendizadoNop({ atual, tecnicos, podeAplicar, onFechar, onAplic
   useEffect(() => {
     let vivo = true
     setConcluidas(null); setFalha(null)
-    lerConcluidas(desde, ate).then(c => { if (vivo) setConcluidas(c) }).catch(e => { if (vivo) setFalha(e instanceof Error ? e.message : String(e)) })
+    // A hora do "Iniciar rota" ajuda, mas não é obrigatória: sem ela, a saída se deduz.
+    Promise.all([lerConcluidas(desde, ate), lerInicios(desde, ate).catch(() => new Map() as Inicios)])
+      .then(([c, i]) => { if (vivo) { setInicios(i); setConcluidas(c) } })
+      .catch(e => { if (vivo) setFalha(e instanceof Error ? e.message : String(e)) })
     return () => { vivo = false }
   }, [desde, ate])
 
   const a: Aprendizado | null = useMemo(
-    () => (concluidas ? aprender(concluidas, atual, tecnicos, { desde, ate }) : null),
-    [concluidas, atual, tecnicos, desde, ate],
+    () => (concluidas ? aprender(concluidas, atual, tecnicos, { desde, ate }, inicios) : null),
+    [concluidas, atual, tecnicos, desde, ate, inicios],
   )
   useEffect(() => { setMarcadas(new Set(a?.propostas.map(p => p.chave) ?? [])) }, [a])
   const escolhidos = useMemo(() => (a ? comAsPropostas(atual, a, marcadas) : atual), [a, atual, marcadas])
-  const prova = useMemo(() => (concluidas && a ? provar(concluidas, escolhidos) : null), [concluidas, a, escolhidos])
+  const prova = useMemo(() => (concluidas && a ? provar(concluidas, escolhidos, inicios) : null), [concluidas, a, escolhidos, inicios])
 
   const aplicar = async () => {
     if (!a || !marcadas.size) return
@@ -89,6 +94,7 @@ export function AprendizadoNop({ atual, tecnicos, podeAplicar, onFechar, onAplic
           <p className="text-[13px] text-slate-700">
             Li <b>{a.diasLidos}</b> dia(s) de roteiro. <b>{a.diasQueServem}</b> foram concluídos na hora, parada a parada, e ensinam;
             {' '}{a.diasLidos - a.diasQueServem} foram concluídos de uma vez, em outro dia ou com uma parada só, e ficam de fora.
+            {' '}Em <b>{inicios.size}</b> dia(s) o técnico tocou <b>Iniciar rota</b> — é de lá que sai a hora de saída.
           </p>
 
           {a.diasQueServem < 5 ? (

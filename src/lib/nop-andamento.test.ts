@@ -146,3 +146,28 @@ test('o dia que já passou: o relógio para no fim dele', () => {
   const a = andamentoDoTecnico(IGOR, DIA, diaDoIgor(), P, { data: '2026-12-30', min: 600 })
   e(a.ritmo, 'fora_do_horario')
 })
+
+test('saiu às 08:30 (Iniciar rota): o dia conta dali, e a saída tardia é aviso à parte', () => {
+  const its = diaDoIgor()
+  const a = andamentoDoTecnico(IGOR, DIA, its, P, relogio('08:40'), { saiuAs: paraMinutos('08:30') })
+  e(a.saiuAs, paraMinutos('08:30')); e(a.saidaPrevista, paraMinutos('07:00'))
+  // A previsão desloca 1h30 inteira: a 1ª parada fecha 09:45, a volta 13:35 (+ o almoço na rua).
+  e(paraHora(a.plano.paradas[0].saida), '09:45')
+  e(a.ritmo, 'no_ritmo'); e(a.atrasoMin, 0)
+  ok(a.avisos.some(x => x.texto.startsWith('Saiu da base às 08:30 — 1h30 depois do previsto (07:00)')), JSON.stringify(a.avisos))
+  // Saiu e não concluiu nada: não é "não saiu".
+  e(andamentoDoTecnico(IGOR, DIA, its.map(x => ({ ...x, status: 'AGUARDANDO_SAIDA' as const })), P, relogio('09:00'), { saiuAs: paraMinutos('08:30') }).ritmo, 'no_ritmo')
+})
+
+test('a saída típica do técnico vale quando ele não tocou "Iniciar rota"', () => {
+  const p = { ...P, saidaPorTecnico: { igor: '07:30' } }
+  const a = andamentoDoTecnico(IGOR, DIA, diaDoIgor(), p, relogio('06:50'))
+  e(a.saidaPrevista, paraMinutos('07:30')); e(paraHora(a.plano.paradas[0].saida), '08:45')
+})
+
+test('o dia: a saída de cada um vem dos inícios', async () => {
+  const { chaveDoInicio } = await import('./nop-inicio.ts')
+  const dia = andamentoDoDia(DIA, diaDoIgor(), [{ id: 'igor', nome: 'Igor', veiculo_padrao: null, ativo: true, cor: null }], P,
+    new Date(as('08:40')), { inicios: new Map([[chaveDoInicio('igor', DIA), paraMinutos('08:30')]]) })
+  e(dia.andamentos[0].saiuAs, paraMinutos('08:30'))
+})

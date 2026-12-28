@@ -23,9 +23,10 @@ import { useEncerradas } from '../hooks/useEncerradas'
 import { ModalPendente } from '../components/ModalPendente'
 import { ModalFeitoNoLocal } from '../components/FeitoNoLocal'
 import { listarFeitos, type FeitoNoLocal } from '../lib/feito-no-local'
-import { LinhaDoAndamento, useAgora } from '../components/AndamentoNop'
+import { LinhaDoAndamento, useAgora, useIniciosDoDia } from '../components/AndamentoNop'
 import { useParametrosNop } from '../components/PainelNop'
 import { andamentoDoTecnico, noRelogio, type Andamento } from '../lib/nop-andamento'
+import { chaveDoInicio } from '../lib/nop-inicio'
 import { EspelhoRoteiro } from '../components/EspelhoRoteiro'
 import { usePrint } from '../components/Print'
 import { BadgeTipo, Select, Vazio, cx } from '../components/ui'
@@ -87,11 +88,15 @@ export function MeuRoteiro() {
   // NOP ao vivo (fase 2): como o dia dele está indo, e quando volta. Só hoje.
   const nop = useParametrosNop()
   const agora = useAgora()
+  const ehHoje = data === hojeISO()
+  const inicios = useIniciosDoDia(ehHoje ? data : null, todas.filter(d => d.status === 'EM_DESLOCAMENTO').length)
   const andamento: Andamento | null = useMemo(() => {
     if (data !== hojeISO() || !tecnicoId || !todas.length) return null
     const naoDeu = demandas.filter(d => d.reagendado_de_tecnico_id === tecnicoId && d.reagendado_de_data === data).length
-    return andamentoDoTecnico(tecnico ?? { id: tecnicoId, nome: 'Técnico' }, data, todas, nop.parametros, noRelogio(agora), { noLocal, naoDeu })
-  }, [data, tecnicoId, tecnico, todas, demandas, nop.parametros, agora, noLocal])
+    return andamentoDoTecnico(tecnico ?? { id: tecnicoId, nome: 'Técnico' }, data, todas, nop.parametros, noRelogio(agora), {
+      noLocal, naoDeu, saiuAs: inicios.get(chaveDoInicio(tecnicoId, data)) ?? null,
+    })
+  }, [data, tecnicoId, tecnico, todas, demandas, nop.parametros, agora, noLocal, inicios])
   const naRua = abertas.some(d => d.status === 'EM_DESLOCAMENTO')
 
   const run = async (fn: () => Promise<unknown>, msg: string) => {
@@ -258,6 +263,9 @@ function Cabecalho({ tecnico, veiculo, data, onData, feitas, total, naRua, noLoc
         {onImprimir && <button onClick={onImprimir} title="Imprimir o espelho" className="toque rounded-lg bg-white/10 px-2.5 py-1.5 text-white hover:bg-white/20"><Printer size={15} /></button>}
         {onIniciar && <button onClick={onIniciar} className="toque flex items-center gap-1.5 rounded-lg bg-acento-500 px-3 py-1.5 text-[12.5px] font-bold text-brand-900 hover:bg-acento-400"><Play size={14} />Iniciar rota</button>}
       </div>
+      {onIniciar && data === hojeISO() && (
+        <p className="bg-black/25 px-3 py-1.5 text-[11.5px] text-white/80">Toque <b className="text-acento-400">Iniciar rota</b> quando sair da base: o NOP conta o seu dia a partir daí.</p>
+      )}
     </section>
   )
 }

@@ -45,6 +45,8 @@ export interface ParametrosNop {
   acessorioMin: number
   /** Folga abaixo disto é "apertado". */
   folgaApertadoMin: number
+  /** A hora em que cada técnico costuma sair da base ("07:50"), pelo id; sem ela, vale `inicio`. */
+  saidaPorTecnico: Record<string, string>
 }
 
 export const PARAMETROS_PADRAO: ParametrosNop = {
@@ -72,6 +74,7 @@ export const PARAMETROS_PADRAO: ParametrosNop = {
   },
   acessorioMin: 2,
   folgaApertadoMin: 30,
+  saidaPorTecnico: {},
 }
 
 /** Junta o que veio do banco com o padrão: campo que falta ou não é número fica o padrão. */
@@ -92,7 +95,17 @@ export function parametrosCompletos(p: Partial<ParametrosNop> | null | undefined
     porTipo,
     acessorioMin: num(p?.acessorioMin, base.acessorioMin),
     folgaApertadoMin: num(p?.folgaApertadoMin, base.folgaApertadoMin),
+    saidaPorTecnico: Object.fromEntries(
+      Object.entries(p?.saidaPorTecnico ?? {}).filter(([, v]) => typeof v === 'string' && /^\d{1,2}:\d{2}$/.test(v)),
+    ),
   }
+}
+
+/** Os parâmetros do dia de um técnico: a saída dele no lugar da geral. */
+export function paraOTecnico(p: ParametrosNop, tecnicoId: string | null | undefined, saiuAs?: number | null): ParametrosNop {
+  if (saiuAs != null) return { ...p, inicio: paraHora(saiuAs) }
+  const dele = tecnicoId ? p.saidaPorTecnico[tecnicoId] : undefined
+  return dele ? { ...p, inicio: dele } : p
 }
 
 /* ── Horas ──────────────────────────────────────────────────── */
@@ -410,6 +423,8 @@ export interface RoteiroAvaliado {
   itens: Demanda[]
   sim: Simulacao
   avisos: Aviso[]
+  /** A hora de sair da base que o NOP usou: a do técnico, ou a geral. */
+  saida: string
 }
 
 export interface AvaliacaoDoDia {
@@ -502,8 +517,9 @@ export function avaliarDia(
     const itens = [...its].sort(ordenar)
     const tec = tecnicos.find(t => t.id === tid)
     const veiculo = itens.find(d => d.veiculo)?.veiculo ?? null
-    const sim = simular(paradasDe(itens), p)
-    return { tecnicoId: tid, tecnico: tec?.nome ?? 'Técnico', veiculo, itens, sim, avisos: [] }
+    const pt = paraOTecnico(p, tid)
+    const sim = simular(paradasDe(itens), pt)
+    return { tecnicoId: tid, tecnico: tec?.nome ?? 'Técnico', veiculo, itens, sim, avisos: [], saida: pt.inicio }
   })
   for (const r of roteiros) r.avisos = avisosDoRoteiro(r, p, hoje)
   roteiros.sort((a, b) => a.tecnico.localeCompare(b.tecnico, 'pt-BR'))
@@ -532,11 +548,12 @@ export function avaliarDia(
   // ── sugestões
   const sugestoes: Sugestao[] = []
   for (const r of roteiros) {
+    const pt = paraOTecnico(p, r.tecnicoId)
     const atuais = r.sim.paradas.map(x => x.itens)
-    const nova = melhorOrdem(atuais, p)
+    const nova = melhorOrdem(atuais, pt)
     const mudou = nova.some((ps, i) => ps !== atuais[i])
     if (!mudou) continue
-    const simNova = simular(nova, p)
+    const simNova = simular(nova, pt)
     const ganho = r.sim.chegadaNaBase - simNova.chegadaNaBase
     if (ganho >= 15) {
       sugestoes.push({
@@ -552,7 +569,7 @@ export function avaliarDia(
   // Quem estoura: passar uma parada inteira para quem tem folga, ou dividir.
   const receptores = [
     ...roteiros.filter(r => r.sim.folgaMin > p.folgaApertadoMin),
-    ...livres.map(t => ({ tecnicoId: t.id, tecnico: t.nome, veiculo: t.veiculo_padrao, itens: [] as Demanda[], sim: simular([], p), avisos: [] })),
+    ...livres.map(t => ({ tecnicoId: t.id, tecnico: t.nome, veiculo: t.veiculo_padrao, itens: [] as Demanda[], sim: simular([], paraOTecnico(p, t.id)), avisos: [], saida: paraOTecnico(p, t.id).inicio })),
   ]
   for (const r of roteiros.filter(x => x.sim.situacao === 'estoura')) {
     const paradas = r.sim.paradas.map(x => x.itens)
@@ -560,13 +577,14 @@ export function avaliarDia(
     // Das últimas para as primeiras: é a do fim que está passando do horário.
     for (let i = paradas.length - 1; i >= 0 && !achou; i--) {
       const ps = paradas[i]
-      const semEla = simular(paradas.filter((_, j) => j !== i), p)
+      const semEla = simular(paradas.filter((_, j) => j !== i), paraOTecnico(p, r.tecnicoId))
       let melhor: { rec: (typeof receptores)[number]; ordem: Demanda[][]; sim: Simulacao } | null = null
       for (const rec of receptores) {
         if (rec.tecnicoId === r.tecnicoId) continue
         const deles = rec.sim.paradas.map(x => x.itens)
-        const ordem = melhorOrdem([...deles, ps], p)
-        const sim = simular(ordem, p)
+        const pRec = paraOTecnico(p, rec.tecnicoId)
+        const ordem = melhorOrdem([...deles, ps], pRec)
+        const sim = simular(ordem, pRec)
         if (sim.folgaMin < 0) continue
         if (!melhor || sim.folgaMin > melhor.sim.folgaMin) melhor = { rec, ordem, sim }
       }

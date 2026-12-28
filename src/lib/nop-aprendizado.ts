@@ -12,10 +12,11 @@
 import { regiaoDe } from './regioes.ts'
 import type { Demanda, Tecnico, Tipo } from './types.ts'
 import {
-  atendimento, chaveDaParada, deslocamento, paradasDe, paraHora, paraMinutos, simular,
+  atendimento, chaveDaParada, deslocamento, paradasDe, paraHora, paraMinutos, paraOTecnico, simular,
   type ParametrosNop, type Ponto,
 } from './nop.ts'
 import { noRelogio } from './nop-andamento.ts'
+import { chaveDoInicio, type Inicios } from './nop-inicio.ts'
 
 /** Amostras mínimas para propor um número novo. */
 export const MINIMO_DE_AMOSTRAS = 8
@@ -36,6 +37,8 @@ export interface DiaReal {
   paradas: { chave: string; regiao: Ponto; itens: ItemConcluido[]; fim: number }[]
   /** A previsão, sobre a ordem do roteiro. */
   itensDoPlano: Demanda[]
+  /** A hora em que tocou "Iniciar rota", quando tocou. */
+  saiuAs: number | null
   /** Concluído na hora, parada a parada: dá para aprender com ele. */
   serve: boolean
   motivo?: string
@@ -44,7 +47,7 @@ export interface DiaReal {
 export interface Proposta {
   /** Rótulo para a tela: "MANUTENÇÃO (por equipamento)". */
   campo: string
-  chave: keyof ParametrosNop | `porTipo.${Tipo}` | 'velocidades'
+  chave: keyof ParametrosNop | `porTipo.${Tipo}` | 'velocidades' | `saida.${string}`
   atual: number | string
   aprendido: number | string
   amostras: number
@@ -96,7 +99,7 @@ function ehAcessorio(d: Demanda, itens: Demanda[]): boolean {
 }
 
 /** Monta os dias reais a partir das demandas concluídas. */
-export function diasReais(concluidas: Demanda[]): DiaReal[] {
+export function diasReais(concluidas: Demanda[], inicios?: Inicios): DiaReal[] {
   const porDia = new Map<string, Demanda[]>()
   for (const d of concluidas) {
     if (d.status !== 'FINALIZADO' || !d.tecnico_id || !d.data_planejada || !d.finalizado_em) continue
@@ -133,14 +136,15 @@ export function diasReais(concluidas: Demanda[]): DiaReal[] {
       const reais = transicoes.filter(g => g >= 5).length
       if (reais / transicoes.length < 0.6) { serve = false; motivo = 'concluído de uma vez' }
     }
-    out.push({ tecnicoId, data, paradas, itensDoPlano, serve, motivo })
+    out.push({ tecnicoId, data, paradas, itensDoPlano, serve, motivo, saiuAs: inicios?.get(chaveDoInicio(tecnicoId, data)) ?? null })
   }
   return out.sort((a, b) => a.data.localeCompare(b.data) || a.tecnicoId.localeCompare(b.tecnicoId))
 }
 
 /** O fim do dia previsto pelo NOP (a última parada) contra o real. */
 function erroDoDia(dia: DiaReal, p: ParametrosNop): number {
-  const sim = simular(paradasDe(dia.itensDoPlano), p)
+  // Parte da saída real quando ela existe: o erro mede o serviço e a estrada, não o atraso de sair.
+  const sim = simular(paradasDe(dia.itensDoPlano), paraOTecnico(p, dia.tecnicoId, dia.saiuAs))
   const previsto = sim.paradas.length ? sim.paradas[sim.paradas.length - 1].saida : paraMinutos(p.inicio)
   const real = dia.paradas[dia.paradas.length - 1].fim
   return real - previsto
@@ -163,8 +167,9 @@ export function aprender(
   p: ParametrosNop,
   tecnicos: Tecnico[],
   periodo: { desde: string; ate: string },
+  inicios?: Inicios,
 ): Aprendizado {
-  const dias = diasReais(concluidas)
+  const dias = diasReais(concluidas, inicios)
   const bons = dias.filter(d => d.serve)
 
   // 1. O serviço por tipo: o intervalo entre duas conclusões na mesma parada.
@@ -258,19 +263,46 @@ export function aprender(
     }
   }
 
-  // 4. A saída da base: a primeira conclusão menos o serviço e a estrada até ela.
-  const saidas: number[] = []
-  for (const dia of bons) {
+  // 4. A saída da base: a hora em que tocou "Iniciar rota" (de qualquer dia, até o concluído
+  //    de uma vez — sair é sair); sem ela, a primeira conclusão menos o serviço e a estrada.
+  const saidas: { tecnicoId: string; min: number; real: boolean }[] = []
+  for (const dia of dias) {
+    if (dia.saiuAs != null) { saidas.push({ tecnicoId: dia.tecnicoId, min: dia.saiuAs, real: true }); continue }
+    if (!dia.serve) continue
     const primeira = dia.paradas[0]
-    saidas.push(primeira.fim - atendimento(primeira.itens.map(c => c.demanda), pServico) - deslocamento('BASE', primeira.regiao, aprendidos))
+    saidas.push({
+      tecnicoId: dia.tecnicoId, real: false,
+      min: primeira.fim - atendimento(primeira.itens.map(c => c.demanda), pServico) - deslocamento('BASE', primeira.regiao, aprendidos),
+    })
+  }
+  const comoDaSaida = (xs: typeof saidas) => {
+    const reais = xs.filter(x => x.real).length
+    return reais === xs.length ? 'a hora do "Iniciar rota"'
+      : reais ? `a hora do "Iniciar rota" (${reais}) e, sem ela, a primeira conclusão menos o serviço e a estrada`
+      : 'a primeira conclusão do dia menos o serviço e a estrada até ela'
   }
   if (saidas.length >= MINIMO_DE_AMOSTRAS) {
-    const novo = aCada5(limitar(mediana(saidas), 6 * 60, 9 * 60))
+    const novo = aCada5(limitar(mediana(saidas.map(x => x.min)), 6 * 60, 9 * 60))
     if (Math.abs(novo - paraMinutos(p.inicio)) >= 10) {
       aprendidos.inicio = paraHora(novo)
-      propostas.push({ campo: 'Saída da base', chave: 'inicio', atual: p.inicio, aprendido: aprendidos.inicio, amostras: saidas.length,
-        como: 'a primeira conclusão do dia menos o serviço e a estrada até ela' })
+      propostas.push({ campo: 'Saída da base (geral)', chave: 'inicio', atual: p.inicio, aprendido: aprendidos.inicio, amostras: saidas.length, como: comoDaSaida(saidas) })
     }
+  }
+  // A saída de cada técnico, quando ele tem dias bastantes e foge da geral.
+  aprendidos.saidaPorTecnico = { ...p.saidaPorTecnico }
+  const porTecSaida = new Map<string, typeof saidas>()
+  for (const x of saidas) porTecSaida.set(x.tecnicoId, [...(porTecSaida.get(x.tecnicoId) ?? []), x])
+  for (const [tid, xs] of porTecSaida) {
+    if (xs.length < 5) continue
+    const novo = aCada5(limitar(mediana(xs.map(x => x.min)), 6 * 60, 9 * 60))
+    const atual = p.saidaPorTecnico[tid] ?? null
+    const referencia = paraMinutos(atual ?? aprendidos.inicio)
+    if (Math.abs(novo - referencia) < 10) continue
+    aprendidos.saidaPorTecnico[tid] = paraHora(novo)
+    propostas.push({
+      campo: `Saída da base — ${tecnicos.find(t => t.id === tid)?.nome ?? 'técnico'}`, chave: `saida.${tid}`,
+      atual: atual ?? `${aprendidos.inicio} (geral)`, aprendido: paraHora(novo), amostras: xs.length, como: comoDaSaida(xs),
+    })
   }
 
   // ── a prova: a previsão dos dias passados, com os tempos de hoje e os aprendidos
@@ -303,6 +335,9 @@ export function comAsPropostas(p: ParametrosNop, a: Aprendizado, chaves: Set<Pro
     if (pr.chave === 'velocidades') {
       out.velocidadeCidade = a.aprendidos.velocidadeCidade
       out.velocidadeEstrada = a.aprendidos.velocidadeEstrada
+    } else if (pr.chave.startsWith('saida.')) {
+      const tid = pr.chave.slice('saida.'.length)
+      out.saidaPorTecnico = { ...out.saidaPorTecnico, [tid]: a.aprendidos.saidaPorTecnico[tid] }
     } else if (pr.chave.startsWith('porTipo.')) {
       const t = pr.chave.slice('porTipo.'.length) as Tipo
       out.porTipo[t] = a.aprendidos.porTipo[t]
@@ -314,6 +349,6 @@ export function comAsPropostas(p: ParametrosNop, a: Aprendizado, chaves: Set<Pro
 }
 
 /** O erro da previsão do fim do dia, nos dias que servem, com estes parâmetros. */
-export function provar(concluidas: Demanda[], p: ParametrosNop): { erro: number | null; vies: number | null } {
-  return medirErro(diasReais(concluidas).filter(d => d.serve), p)
+export function provar(concluidas: Demanda[], p: ParametrosNop, inicios?: Inicios): { erro: number | null; vies: number | null } {
+  return medirErro(diasReais(concluidas, inicios).filter(d => d.serve), p)
 }
