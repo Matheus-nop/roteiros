@@ -347,13 +347,29 @@ export function criarAcoes(db: Db) {
     },
 
     // ---------------- Planejamento ----------------
-    /** Atribui técnico/veículo/data. Não puxa o veículo padrão do técnico: o veículo é decisão explícita. */
-    async atribuir(ids: string[], campos: { tecnico_id?: string | null; veiculo?: string | null; data_planejada?: string | null }) {
+    /**
+     * Atribui técnico/veículo/data. Não puxa o veículo padrão do técnico: o veículo é decisão explícita.
+     *
+     * Tirar o técnico ou a data de um item ROTEIRIZADO é tirá-lo do roteiro: ele volta a
+     * "aguardando roteirização", sem número de parada nem separação — o mesmo que
+     * `removerDoRoteiro`. Sem isso ele ficava roteirizado sem roteiro: fora da rota de
+     * todo mundo e fora do que se roteiriza (e o NOP não o via). `atuais` são as demandas
+     * como a tela as tem, para saber quem está roteirizado.
+     */
+    async atribuir(ids: string[], campos: { tecnico_id?: string | null; veiculo?: string | null; data_planejada?: string | null }, atuais: Demanda[] = []) {
       const p: Record<string, unknown> = {}
       if ('tecnico_id' in campos) p.tecnico_id = campos.tecnico_id
       if ('veiculo' in campos) p.veiculo = campos.veiculo
       if ('data_planejada' in campos) p.data_planejada = campos.data_planejada
-      return patchMany(ids, p)
+      const tiraDoRoteiro = campos.tecnico_id === null || campos.data_planejada === null
+      const saem = new Set(tiraDoRoteiro ? atuais.filter(d => ids.includes(d.id) && d.status === 'ROTEIRIZADO').map(d => d.id) : [])
+      if (!saem.size) return patchMany(ids, p)
+      const ficam = ids.filter(id => !saem.has(id))
+      const [a, b] = await Promise.all([
+        ficam.length ? patchMany(ficam, p) : Promise.resolve([] as Demanda[]),
+        patchMany([...saem], { ...p, status: 'AGUARDANDO_ROTEIRIZACAO', ordem_parada: null, status_separacao: 'NAO_SEPARADO', separado_por: null, data_separacao: null }),
+      ])
+      return [...a, ...b]
     },
 
     /** Recebe os ids na ordem desejada e grava 10, 20, 30... (ordem manual é soberana). */

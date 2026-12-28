@@ -126,7 +126,10 @@ test('a parada que sozinha não cabe num dia, e o que entra na montagem', () => 
     d('D', 'X', { data_planejada: DIA, tecnico_id: 'igor', status: 'ROTEIRIZADO' }),
     d('E', 'X', { status: 'FILA' }),
     d('F', 'X', { data_planejada: DIA, tecnico_id: 'igor', status: 'FINALIZADO' }),
+    // Tirado do roteiro pelo caminho de antes: roteirizado, mas sem técnico nem data.
+    d('G', 'X', { status: 'ROTEIRIZADO', ordem_parada: 30 }),
+    d('H', 'X', { status: 'ROTEIRIZADO', tecnico_id: 'igor' }),
   ], DIA)
-  de(candidatas.map(x => x.cliente_nome), ['A', 'C'])
+  de(candidatas.map(x => x.cliente_nome), ['A', 'C', 'G', 'H'])
   de(jaNoDia.map(x => x.cliente_nome), ['D'])
 })

@@ -33,7 +33,9 @@ export function separarParaMontar(demandas: Demanda[], data: string): { candidat
   const jaNoDia: Demanda[] = []
   for (const d of demandas) {
     if (ENCERRADOS.has(d.status)) continue
-    const aMontar = (STATUS_QUE_SE_MONTA as readonly string[]).includes(d.status)
+    // O roteirizado sem técnico ou sem data não está em roteiro nenhum: tirado da rota pelo
+    // caminho de antes, que não o devolvia ao planejamento. O NOP o distribui como os outros.
+    const aMontar = (STATUS_QUE_SE_MONTA as readonly string[]).includes(d.status) || d.status === 'ROTEIRIZADO'
     if (aMontar && (!d.tecnico_id || !d.data_planejada) && (!d.data_planejada || d.data_planejada <= data)) candidatas.push(d)
     else if (d.data_planejada === data && d.tecnico_id) jaNoDia.push(d)
   }

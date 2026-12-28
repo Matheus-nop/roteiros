@@ -35,7 +35,7 @@ export function ModalAtribuir({ itens, onFechar }: { itens: Demanda[]; onFechar(
     if (mudarData) campos.data_planejada = data || null
     if (!Object.keys(campos).length) { onFechar(); return }
     try {
-      await acoes.atribuir(itens.map(i => i.id), campos)
+      await acoes.atribuir(itens.map(i => i.id), campos, itens)
       toast(`${itens.length} demanda(s) atualizada(s).`); onFechar()
     } catch (e) { erro(e) }
   }
