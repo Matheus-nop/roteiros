@@ -12,7 +12,7 @@
 //
 // O que o técnico NÃO faz aqui: fechar o roteiro do dia (é do PCM/expedição, e a RLS
 // nem deixaria gravar o fechamento) e mexer em roteiro de outra pessoa.
-import { Check, ChevronDown, Clock, FileSignature, MapPin, Navigation, Play, Plus, Printer, CheckCircle2, CircleDashed, Undo2, X } from 'lucide-react'
+import { Check, ChevronDown, Clock, FileSignature, MapPin, Navigation, Play, Plus, Printer, CheckCircle2, CircleDashed, Undo2, Wrench, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { listarRascunhos, type Rascunho } from '../lib/documentos'
 import { useNavigate } from 'react-router-dom'
@@ -22,6 +22,8 @@ import { useToast } from '../hooks/useToast'
 import { useEncerradas } from '../hooks/useEncerradas'
 import { ModalPendente } from '../components/ModalPendente'
 import { ModalFeitoNoLocal } from '../components/FeitoNoLocal'
+import { ModalItensGastos } from '../components/ItensGastos'
+import { listarGastos, type GastoLancado } from '../lib/gastos'
 import { listarFeitos, type FeitoNoLocal } from '../lib/feito-no-local'
 import { LinhaDoAndamento, useAgora, useIniciosDoDia } from '../components/AndamentoNop'
 import { useParametrosNop } from '../components/PainelNop'
@@ -81,6 +83,19 @@ export function MeuRoteiro() {
   // As encerradas continuam na lista, riscadas: é o que prova o progresso do dia.
   const todas = useMemo(() => [...abertas, ...encerradas].sort(ordenarParadas), [abertas, encerradas])
   const paradas = useMemo(() => Array.from(agrupar(todas, chaveParada).values()), [todas])
+
+  // Os itens gastos nas manutenções do dia. `null` = o banco ainda não tem a 0136 do
+  // Estoque, e o botão não aparece.
+  const manutencoes = useMemo(() => todas.filter(d => d.tipo === 'MANUTENÇÃO').map(d => d.id).sort().join(','), [todas])
+  const [gastos, setGastos] = useState<GastoLancado[] | null>(null)
+  const [gastosDe, setGastosDe] = useState<Demanda | null>(null)
+  const [recarregarGastos, setRecarregarGastos] = useState(0)
+  useEffect(() => {
+    let vivo = true
+    if (manutencoes) listarGastos(manutencoes.split(',')).then(g => { if (vivo) setGastos(g) }).catch(e => { if (vivo) { setGastos([]); erro(e) } })
+    return () => { vivo = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [manutencoes, recarregarGastos])
   const feitas = todas.filter(d => d.status === 'FINALIZADO').length
   const feitasNoLocal = todas.filter(d => noLocal.has(d.id) || d.origem === 'NO_LOCAL').length
   const veiculo = todas.find(d => d.veiculo)?.veiculo
@@ -158,6 +173,7 @@ export function MeuRoteiro() {
         {paradas.map((its, i) => (
           <Parada key={its[0].id} itens={its} numero={i + 1}
             executar={executar} rascunhoDa={rascunhoDa} noLocal={noLocal}
+            gastos={gastos} onGastos={executar ? setGastosDe : undefined}
             onFizAMais={executar ? () => setFizAMais(its) : undefined}
             onFinalizar={lista => {
               // Sem toast: a barra do rodapé já diz o que aconteceu, e o aviso cairia
@@ -170,6 +186,11 @@ export function MeuRoteiro() {
             onDesfazer={executar ? d => desfazer([{ ...d, status: statusEmRota(), finalizado_em: null }]) : undefined} />
         ))}
       </div>
+
+      {gastosDe && (
+        <ModalItensGastos demanda={gastosDe} lancados={(gastos ?? []).filter(g => g.demanda_id === gastosDe.id)}
+          onFechar={() => setGastosDe(null)} onMudou={() => setRecarregarGastos(n => n + 1)} />
+      )}
 
       {fizAMais && tecnicoId && (
         <ModalFeitoNoLocal parada={fizAMais} tecnicoId={tecnicoId} data={data} demandas={demandas} equipamentos={equipamentos} tecnicos={tecnicos}
@@ -271,10 +292,13 @@ function Cabecalho({ tecnico, veiculo, data, onData, feitas, total, naRua, noLoc
 }
 
 // ---------------------------------------------------------------- uma parada (cliente + local)
-function Parada({ itens, numero, executar, rascunhoDa, noLocal, onFizAMais, onFinalizar, onPendente, onDesfazer }: {
+function Parada({ itens, numero, executar, rascunhoDa, noLocal, gastos, onGastos, onFizAMais, onFinalizar, onPendente, onDesfazer }: {
   itens: Demanda[]; numero: number; executar: boolean
   /** Demandas que entraram pelo "+ Fiz a mais aqui" (0035). */
   noLocal: Set<string>
+  /** O que se lançou de itens gastos; nulo esconde o botão. */
+  gastos: GastoLancado[] | null
+  onGastos?(d: Demanda): void
   onFizAMais?(): void
   /** demanda → rascunho do chamado que a abriu (o documento já preenchido). */
   rascunhoDa: Map<string, string>
@@ -314,6 +338,8 @@ function Parada({ itens, numero, executar, rascunhoDa, noLocal, onFizAMais, onFi
         <div className="divide-y divide-slate-100 border-t border-slate-100">
           {itens.map(d => <Item key={d.id} d={d} noLocal={noLocal.has(d.id) || d.origem === 'NO_LOCAL'} executar={executar} onFinalizar={() => onFinalizar([d])} onPendente={() => onPendente([d])} onDesfazer={onDesfazer}
             documentoPronto={rascunhoDa.has(d.id)}
+            gastos={gastos?.filter(g => g.demanda_id === d.id)}
+            onGastos={onGastos && gastos && d.tipo === 'MANUTENÇÃO' ? () => onGastos(d) : undefined}
             onDocumento={() => rascunhoDa.has(d.id)
               ? nav(`/documentos?rascunho=${rascunhoDa.get(d.id)}`)
               : nav('/documentos?novo=1', { state: { cards: [d] } })} />)}
@@ -356,11 +382,13 @@ function Parada({ itens, numero, executar, rascunhoDa, noLocal, onFizAMais, onFi
 }
 
 // ---------------------------------------------------------------- um item dentro da parada
-function Item({ d, noLocal, executar, onFinalizar, onPendente, onDesfazer, onDocumento, documentoPronto }: {
+function Item({ d, noLocal, executar, onFinalizar, onPendente, onDesfazer, onDocumento, documentoPronto, gastos = [], onGastos }: {
   d: Demanda; noLocal?: boolean; executar: boolean; onFinalizar(): void; onPendente(): void
   onDesfazer?(d: Demanda): void
   onDocumento(): void
   documentoPronto?: boolean
+  gastos?: GastoLancado[]
+  onGastos?(): void
 }) {
   const feito = d.status === 'FINALIZADO'
   const cancelado = d.status === 'CANCELADO'
@@ -390,6 +418,14 @@ function Item({ d, noLocal, executar, onFinalizar, onPendente, onDesfazer, onDoc
           {d.observacao && <p className="mt-1.5 rounded-md bg-amber-50 px-2 py-1 text-[12px] text-amber-900">⚠ {d.observacao}</p>}
         </div>
       </div>
+
+      {onGastos && !cancelado && (
+        <button onClick={onGastos}
+          className="toque mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-xl bg-white py-2.5 text-[13.5px] font-bold text-brand-700 ring-1 ring-brand-200 transition hover:bg-brand-50">
+          <Wrench size={15} />{gastos.length ? `Itens gastos (${gastos.length})` : 'Itens gastos'}
+          {gastos.some(g => g.situacao === 'recusado') && <span className="text-red-700">· item recusado</span>}
+        </button>
+      )}
 
       {executar && !encerrado && (
         <div className="mt-2.5 grid grid-cols-2 gap-2">
