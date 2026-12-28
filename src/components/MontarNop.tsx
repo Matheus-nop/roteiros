@@ -79,6 +79,9 @@ export function MontarNop({ parametros, onFechar, onGravarAreas }: {
         const novos = todos.filter(d => candIds.has(d.id))
         if (novos.length) {
           await acoes.atribuir(novos.map(d => d.id), { tecnico_id: dia.tecnicoId, veiculo: dia.veiculo, data_planejada: data })
+          // O que estava roteirizado sem roteiro volta ao planejamento: o roteiro se gera no Pré-roteiro.
+          const presos = novos.filter(d => d.status === 'ROTEIRIZADO').map(d => d.id)
+          if (presos.length) await acoes.definirStatus(presos, 'AGUARDANDO_ROTEIRIZACAO')
           itens += novos.length
           tecs++
         }

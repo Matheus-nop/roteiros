@@ -197,7 +197,7 @@ export function Planejamento() {
     if (!editar || !porTecnico) return
     try {
       if (de !== para) {
-        await acoes.atribuir([d.id], { tecnico_id: para === '__sem' ? null : para })
+        await acoes.atribuir([d.id], { tecnico_id: para === '__sem' ? null : para }, [d])
         toast(para === '__sem' ? 'Técnico removido.' : `Atribuída a ${tecnicos.find(t => t.id === para)?.nome}.`)
         return
       }
