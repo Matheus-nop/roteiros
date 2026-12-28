@@ -51,9 +51,11 @@
 :root[data-tema="escuro"] .bg-emerald-50\/30 { background-color: color-mix(in oklab, color-mix(in oklab, oklch(69.6% 0.17 162.48) 16%, #141b24) 30%, transparent); }
 :root[data-tema="escuro"] .bg-emerald-50\/40 { background-color: color-mix(in oklab, color-mix(in oklab, oklch(69.6% 0.17 162.48) 16%, #141b24) 40%, transparent); }
 :root[data-tema="escuro"] .bg-emerald-50\/50 { background-color: color-mix(in oklab, color-mix(in oklab, oklch(69.6% 0.17 162.48) 16%, #141b24) 50%, transparent); }
+:root[data-tema="escuro"] .bg-emerald-50\/60 { background-color: color-mix(in oklab, color-mix(in oklab, oklch(69.6% 0.17 162.48) 16%, #141b24) 60%, transparent); }
 :root[data-tema="escuro"] .bg-emerald-50\/70 { background-color: color-mix(in oklab, color-mix(in oklab, oklch(69.6% 0.17 162.48) 16%, #141b24) 70%, transparent); }
 :root[data-tema="escuro"] .ring-emerald-200 { --tw-ring-color: color-mix(in oklab, oklch(69.6% 0.17 162.48) 38%, #141b24); }
 :root[data-tema="escuro"] .\!border-emerald-300 { border-color: color-mix(in oklab, oklch(69.6% 0.17 162.48) 52%, #141b24) !important; }
+:root[data-tema="escuro"] .ring-emerald-300 { --tw-ring-color: color-mix(in oklab, oklch(69.6% 0.17 162.48) 52%, #141b24); }
 :root[data-tema="escuro"] .text-emerald-600 { color: oklch(76.5% 0.177 163.223); }
 :root[data-tema="escuro"] .text-emerald-700 { color: oklch(84.5% 0.143 164.978); }
 :root[data-tema="escuro"] .text-emerald-800 { color: oklch(84.5% 0.143 164.978); }
@@ -67,6 +69,8 @@
 :root[data-tema="escuro"] .text-cyan-800 { color: oklch(86.5% 0.127 207.078); }
 :root[data-tema="escuro"] .bg-sky-50 { background-color: color-mix(in oklab, oklch(68.5% 0.169 237.323) 16%, #141b24); }
 :root[data-tema="escuro"] .ring-sky-200 { --tw-ring-color: color-mix(in oklab, oklch(68.5% 0.169 237.323) 38%, #141b24); }
+:root[data-tema="escuro"] .text-sky-600 { color: oklch(74.6% 0.16 232.661); }
+:root[data-tema="escuro"] .text-sky-700 { color: oklch(82.8% 0.111 230.318); }
 :root[data-tema="escuro"] .text-sky-800 { color: oklch(82.8% 0.111 230.318); }
 :root[data-tema="escuro"] .bg-blue-50 { background-color: color-mix(in oklab, oklch(62.3% 0.214 259.815) 16%, #141b24); }
 :root[data-tema="escuro"] .bg-blue-50\/60 { background-color: color-mix(in oklab, color-mix(in oklab, oklch(62.3% 0.214 259.815) 16%, #141b24) 60%, transparent); }
@@ -77,6 +81,8 @@
 :root[data-tema="escuro"] .ring-indigo-200 { --tw-ring-color: color-mix(in oklab, oklch(58.5% 0.233 277.117) 38%, #141b24); }
 :root[data-tema="escuro"] .text-indigo-800 { color: oklch(78.5% 0.115 274.713); }
 :root[data-tema="escuro"] .bg-violet-50 { background-color: color-mix(in oklab, oklch(60.6% 0.25 292.717) 16%, #141b24); }
+:root[data-tema="escuro"] .bg-violet-50\/60 { background-color: color-mix(in oklab, color-mix(in oklab, oklch(60.6% 0.25 292.717) 16%, #141b24) 60%, transparent); }
+:root[data-tema="escuro"] .ring-violet-100 { --tw-ring-color: color-mix(in oklab, oklch(60.6% 0.25 292.717) 24%, #141b24); }
 :root[data-tema="escuro"] .ring-violet-200 { --tw-ring-color: color-mix(in oklab, oklch(60.6% 0.25 292.717) 38%, #141b24); }
 :root[data-tema="escuro"] .text-violet-700 { color: oklch(81.1% 0.111 293.571); }
 :root[data-tema="escuro"] .text-violet-800 { color: oklch(81.1% 0.111 293.571); }
@@ -102,6 +108,7 @@
 :root[data-tema="escuro"] .ring-orange-300 { --tw-ring-color: color-mix(in oklab, oklch(70.5% 0.213 47.604) 52%, #141b24); }
 :root[data-tema="escuro"] .text-orange-700 { color: oklch(83.7% 0.128 66.29); }
 :root[data-tema="escuro"] .text-orange-800 { color: oklch(83.7% 0.128 66.29); }
+:root[data-tema="escuro"] .text-orange-900 { color: oklch(83.7% 0.128 66.29); }
 :root[data-tema="escuro"] .bg-amber-50,
 :root[data-tema="escuro"] .hover\:bg-amber-50:hover { background-color: color-mix(in oklab, oklch(76.9% 0.188 70.08) 16%, #141b24); }
 :root[data-tema="escuro"] .\!bg-amber-50 { background-color: color-mix(in oklab, oklch(76.9% 0.188 70.08) 16%, #141b24) !important; }
@@ -126,6 +133,7 @@
 :root[data-tema="escuro"] .hover\:bg-brand-100:hover { background-color: color-mix(in oklab, #2b6491 24%, #141b24); }
 :root[data-tema="escuro"] .ring-brand-100 { --tw-ring-color: color-mix(in oklab, #2b6491 24%, #141b24); }
 :root[data-tema="escuro"] .ring-brand-200 { --tw-ring-color: color-mix(in oklab, #2b6491 38%, #141b24); }
+:root[data-tema="escuro"] .border-brand-300 { border-color: color-mix(in oklab, #2b6491 52%, #141b24); }
 :root[data-tema="escuro"] .hover\:ring-brand-300:hover { --tw-ring-color: color-mix(in oklab, #2b6491 52%, #141b24); }
 :root[data-tema="escuro"] .text-brand-600,
 :root[data-tema="escuro"] .hover\:text-brand-600:hover { color: #4a7ba6; }

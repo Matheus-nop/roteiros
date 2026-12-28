@@ -92,6 +92,12 @@ ligar para ninguém. Quem é do PCM abre a mesma tela e escolhe de quem é o rot
 O técnico **não** fecha o roteiro do dia por aqui: isso é do PCM/expedição, e a RLS de
 `fechamentos` nem deixaria gravar.
 
+Na demanda de MANUTENÇÃO, **Itens gastos** é onde o técnico marca o que usou: peças do
+checklist, materiais do almoxarifado ou o que ele escrever. Vai para o app de Estoque
+(*Almoxarifado › Gastos do roteiro*), que confirma ou recusa com o motivo, e a resposta aparece
+aqui. As funções moram no schema `estoque` (migração `0136` daquele repositório); enquanto ela
+não rodar, o botão não aparece.
+
 ## Treinamentos
 
 A empresa dá treinamento gratuito ao cliente que loca equipamento. Antes, isso era uma
