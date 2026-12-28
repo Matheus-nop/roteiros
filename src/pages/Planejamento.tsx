@@ -25,12 +25,14 @@
 // Fora da visão por técnico não se arrasta: soltar um card em outra coluna significaria trocar o
 // cliente ou o endereço da demanda, que não é decisão de planejamento. Lá se seleciona e se
 // atribui em lote.
-import { Pencil, Undo2, UserCog, Route, XCircle, Printer, CalendarDays, CalendarRange, Search, Users, Building2, MapPin, Compass, Waypoints, CheckSquare, UserX, Split } from 'lucide-react'
+import { Bot, Pencil, Undo2, UserCog, Route, XCircle, Printer, CalendarDays, CalendarRange, Search, Users, Building2, MapPin, Compass, Waypoints, CheckSquare, UserX, Split } from 'lucide-react'
 import { useCallback, useMemo, useState, type ReactNode } from 'react'
 import { useAuth } from '../hooks/useAuth'
 import { useData } from '../hooks/useData'
 import { useToast } from '../hooks/useToast'
 import { ModalAtribuir } from '../components/ModalAtribuir'
+import { MontarNop } from '../components/MontarNop'
+import { useParametrosNop } from '../components/PainelNop'
 import { ModalEditarDemanda } from '../components/FormDemanda'
 import { BarraSelecao } from '../components/TabelaDemandas'
 import { SeletorTecnico } from '../components/Filtros'
@@ -80,6 +82,8 @@ export function Planejamento() {
   const [editando, setEditando] = useState<Demanda | null>(null)
   const [confirmar, setConfirmar] = useState<{ titulo: string; texto: string; fn(): Promise<unknown>; msg: string; perigo?: boolean } | null>(null)
   const editar = pode('planejamento.editar')
+  const [montando, setMontando] = useState(false)
+  const nop = useParametrosNop()
   const porTecnico = agrupamento === 'tecnico'
   // Duas visões não são quadro de colunas: parada vira lista de visitas, semana vira grade.
   const emLista = agrupamento === 'parada'
@@ -280,6 +284,7 @@ export function Planejamento() {
           </button>
         ))}
       </div>
+      {editar && <Botao onClick={() => setMontando(true)} title="O NOP distribui as demandas sem técnico pelos técnicos do dia, e você confere antes de gravar"><Bot size={14} className="text-[#1a56db]" />NOP, monte o dia</Botao>}
       {editar && porTecnico && <Botao variante="primario" onClick={gerarTodos}><Route size={14} />Gerar todos os roteiros</Botao>}
     </>}>
       <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -328,6 +333,7 @@ export function Planejamento() {
         {editar && <Botao tamanho="sm" variante="perigo" onClick={() => setConfirmar({ titulo: 'Cancelar demandas', texto: `Cancelar ${ids.length} demanda(s)?`, fn: () => acoes.cancelar(ids, null), msg: 'Canceladas.', perigo: true })}>Cancelar</Botao>}
       </BarraSelecao>
 
+      {montando && <MontarNop parametros={nop.parametros} onFechar={() => setMontando(false)} onGravarAreas={nop.recarregar} />}
       {atribuir && <ModalAtribuir itens={atribuir} onFechar={() => { setAtribuir(null); limpar() }} />}
       <ModalEditarDemanda d={editando} onFechar={() => setEditando(null)} />
       <Confirmar aberto={!!confirmar} titulo={confirmar?.titulo ?? ''} texto={confirmar?.texto} perigo={confirmar?.perigo} onFechar={() => setConfirmar(null)}
