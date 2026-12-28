@@ -15,7 +15,7 @@ import { agrupar, chaveParada, fmtData, hojeISO, ordenarParadas, normalizar, tex
 import { veiculosDoGrupo } from '../components/GrupoTecnico'
 import type { Demanda } from '../lib/types'
 import { useEncerradas } from '../hooks/useEncerradas'
-import { PainelAndamento, SeloAndamento, useAgora } from '../components/AndamentoNop'
+import { PainelAndamento, SeloAndamento, useAgora, useIniciosDoDia } from '../components/AndamentoNop'
 import { useParametrosNop } from '../components/PainelNop'
 import { andamentoDoDia } from '../lib/nop-andamento'
 import { listarFeitos } from '../lib/feito-no-local'
@@ -55,14 +55,16 @@ export function Roteiro() {
     listarFeitos({ datas: [hoje], tecnicoId: meuTec }).then(f => { if (vivo) setNoLocal(new Set(f.map(x => x.demanda_id))) }).catch(() => null)
     return () => { vivo = false }
   }, [aoVivo, hoje, meuTec, encerradasHoje.length])
+  const emRotaHoje = useMemo(() => demandas.filter(d => d.data_planejada === hoje && d.status === 'EM_DESLOCAMENTO').length, [demandas, hoje])
+  const inicios = useIniciosDoDia(aoVivo ? hoje : null, emRotaHoje)
   const andamento = useMemo(() => {
     if (!aoVivo) return null
     const ativos = demandas.filter(d => d.data_planejada === hoje && d.tecnico_id && STATUS_EM_ROTA.includes(d.status) && (!meuTec || d.tecnico_id === meuTec))
     const ids = new Set(ativos.map(d => d.id))
     const doDia = [...ativos, ...encerradasHoje.filter(d => !ids.has(d.id))]
     const naoDeu = demandas.filter(d => d.reagendado_de_data === hoje)
-    return andamentoDoDia(hoje, doDia, tecnicos, nop.parametros, agora, { noLocal, naoDeu })
-  }, [aoVivo, demandas, encerradasHoje, hoje, meuTec, tecnicos, nop.parametros, agora, noLocal])
+    return andamentoDoDia(hoje, doDia, tecnicos, nop.parametros, agora, { noLocal, naoDeu, inicios })
+  }, [aoVivo, demandas, encerradasHoje, hoje, meuTec, tecnicos, nop.parametros, agora, noLocal, inicios])
   const andamentoDe = (tecId: string) => andamento?.andamentos.find(a => a.tecnicoId === tecId)
 
   return (

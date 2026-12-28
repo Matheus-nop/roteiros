@@ -147,3 +147,14 @@ test('dois técnicos no mesmo local e o mesmo veículo em dois roteiros viram av
   ok(dia.avisosDoDia.some(x => x.texto.includes('2 roteiros')))
   ok(dia.avisosDoDia.some(x => x.texto.includes('STRADA')))
 })
+
+test('a montagem usa a saída de cada técnico quando ela existe', () => {
+  const p = parametrosCompletos({ saidaPorTecnico: { igor: '07:45', victor: 'cedo' } as never })
+  e(p.saidaPorTecnico.igor, '07:45'); e(p.saidaPorTecnico.victor, undefined)
+  const av = avaliarDia('2026-12-29', [...IGOR, ...VICTOR], TECNICOS, p, HOJE)
+  const ig = av.roteiros.find(r => r.tecnicoId === 'igor')!
+  const vi = av.roteiros.find(r => r.tecnicoId === 'victor')!
+  e(ig.saida, '07:45'); e(vi.saida, '07:00')
+  const semSaida = avaliarDia('2026-12-29', IGOR, TECNICOS, P, HOJE).roteiros[0]
+  e(ig.sim.chegadaNaBase - semSaida.sim.chegadaNaBase >= 45, true)
+})

@@ -114,3 +114,23 @@ test('só as propostas escolhidas: a prova mede a escolha', async () => {
   const parcial = provar(HISTORICO, so).erro!
   ok(parcial < a.erroAtual! && parcial > a.erroAprendido!, `parcial ${parcial}`)
 })
+
+test('com o "Iniciar rota": a saída é a medida, e cada técnico ganha a dele', async () => {
+  const { chaveDoInicio } = await import('./nop-inicio.ts')
+  // O Victor sai às 08:10 de verdade; o Igor às 07:40. Os dois concluem como a REALIDADE manda,
+  // mas o Victor 30 min depois — então o histórico dele é refeito saindo 08:10.
+  const hist = [
+    ...datas.flatMap(dt => dia('igor', dt, ROTA)),
+    ...datas.flatMap(dt => dia('victor', dt, [...ROTA].reverse()).map(d => ({ ...d, finalizado_em: new Date(new Date(d.finalizado_em!).getTime() + 30 * 60_000).toISOString() }))),
+  ]
+  const inicios = new Map<string, number>()
+  for (const dt of datas) { inicios.set(chaveDoInicio('igor', dt), paraMinutos('07:40')); inicios.set(chaveDoInicio('victor', dt), paraMinutos('08:10')) }
+  const a = aprender(hist, P, TECNICOS, PERIODO, inicios)
+  const victor = a.propostas.find(x => x.chave === 'saida.victor')!
+  e(victor.aprendido, '08:10'); e(victor.como, 'a hora do "Iniciar rota"')
+  e(a.aprendidos.saidaPorTecnico.victor, '08:10')
+  // A geral é a mediana das saídas (07:40 e 08:10 empatados → 07:55); o Igor não foge dela o bastante.
+  ok(a.erroAprendido! <= 15, `erro ${a.erroAprendido}`)
+  const so = (await import('./nop-aprendizado.ts')).comAsPropostas(P, a, new Set(['saida.victor']))
+  e(so.saidaPorTecnico.victor, '08:10'); e(so.inicio, P.inicio)
+})
