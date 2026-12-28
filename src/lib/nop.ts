@@ -47,6 +47,8 @@ export interface ParametrosNop {
   folgaApertadoMin: number
   /** A hora em que cada técnico costuma sair da base ("07:50"), pelo id; sem ela, vale `inicio`. */
   saidaPorTecnico: Record<string, string>
+  /** As regiões que o PCM fixou para cada técnico, pelo id. Valem mais que o histórico na montagem automática. */
+  areasFixas: Record<string, Regiao[]>
 }
 
 export const PARAMETROS_PADRAO: ParametrosNop = {
@@ -75,6 +77,7 @@ export const PARAMETROS_PADRAO: ParametrosNop = {
   acessorioMin: 2,
   folgaApertadoMin: 30,
   saidaPorTecnico: {},
+  areasFixas: {},
 }
 
 /** Junta o que veio do banco com o padrão: campo que falta ou não é número fica o padrão. */
@@ -98,6 +101,11 @@ export function parametrosCompletos(p: Partial<ParametrosNop> | null | undefined
     saidaPorTecnico: Object.fromEntries(
       Object.entries(p?.saidaPorTecnico ?? {}).filter(([, v]) => typeof v === 'string' && /^\d{1,2}:\d{2}$/.test(v)),
     ),
+    areasFixas: Object.fromEntries(
+      Object.entries(p?.areasFixas ?? {})
+        .map(([k, v]) => [k, Array.isArray(v) ? v.filter(r => r in PONTO_DA_REGIAO && r !== 'OUTRAS') : []] as const)
+        .filter(([, v]) => v.length),
+    ) as Record<string, Regiao[]>,
   }
 }
 
