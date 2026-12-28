@@ -91,10 +91,17 @@ export function MontarNop({ parametros, onFechar, onGravarAreas }: {
         // A ordem do NOP, quando o dia ainda é todo planejamento (o roteirizado já está na mão de alguém).
         if (novos.length && todos.every(d => candIds.has(d.id) || STATUS_A_ROTEIRIZAR.includes(d.status))) await acoes.reordenar(todos)
       }
-      toast(itens ? `NOP montou ${fmtDataCurta(data)}: ${itens} item(ns) para ${tecs} técnico(s). Confira no Pré-roteiro.` : 'Nada a gravar.')
+      toast(itens ? `NOP montou ${fmtDataCurta(data)}: ${itens} item(ns) para ${tecs} técnico(s). Confira no Pré-roteiro.`
+        : trocasDeVeiculo ? `Veículo trocado em ${fmtDataCurta(data)}.` : 'Nada a gravar.')
       onFechar()
     } catch (e) { erro(e) } finally { setAplicando(false) }
   }
+
+  // O veículo trocado de quem já tinha o dia: também é coisa a gravar.
+  const trocasDeVeiculo = useMemo(() => (montagem?.dias ?? []).reduce((n, dia) => n + (dia.tecnicoId in veiculosEscolhidos
+    ? dia.paradas.flatMap(x => x.itens).filter(d => !candIds.has(d.id) && STATUS_A_ROTEIRIZAR.includes(d.status) && d.veiculo !== dia.veiculo).length
+    : 0), 0), [montagem, veiculosEscolhidos, candIds])
+  const aGravar = (montagem?.distribuidos ?? 0) + trocasDeVeiculo
 
   const sobrasAtivas = montagem?.sobras.filter(s => !s.tirada) ?? []
   const tiradas = montagem?.sobras.filter(s => s.tirada) ?? []
@@ -104,9 +111,17 @@ export function MontarNop({ parametros, onFechar, onGravarAreas }: {
       titulo="NOP · montar o dia"
       rodape={<>
         <Botao onClick={onFechar}>Fechar</Botao>
+        {aba === 'proposta' && montagem && !aGravar && (
+          <p className="mr-auto max-w-xl text-[12px] text-amber-800">
+            {montagem.sobras.length
+              ? 'Nada novo para gravar: o que já estava no dia fica, e o que sobrou não coube. Use “Pôr com…” para pôr mesmo assim, tire uma parada do dia de alguém, ou escolha outro dia.'
+              : 'Nada novo para gravar: não há demanda esperando planejamento para este dia.'}
+          </p>
+        )}
         {aba === 'proposta' && (
-          <Botao variante="primario" disabled={aplicando || !montagem?.distribuidos} onClick={aplicar}>
-            <Wand2 size={14} />{aplicando ? 'Gravando…' : `Aplicar${montagem?.distribuidos ? ` (${montagem.distribuidos} itens)` : ''}`}
+          <Botao variante="primario" disabled={aplicando || !aGravar} onClick={aplicar}>
+            <Wand2 size={14} />{aplicando ? 'Gravando…'
+              : `Aplicar${montagem?.distribuidos ? ` (${montagem.distribuidos} itens)` : trocasDeVeiculo ? ' (veículo)' : ''}`}
           </Botao>
         )}
       </>}>
